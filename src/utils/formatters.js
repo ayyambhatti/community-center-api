@@ -303,6 +303,7 @@ function mapAuditLog(row) {
     module: row.module,
     action: row.action,
     detail: row.detail,
+    createdAt: row.created_at || undefined,
   };
 }
 

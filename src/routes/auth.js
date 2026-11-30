@@ -110,6 +110,32 @@ router.post(
   })
 );
 
+router.post(
+  "/logout",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const logoutTime = formatTimeLabel();
+    const userLabel = `${req.user.name || req.user.userId} (${req.user.role || "Staff"})`;
+    const isAdmin = String(req.user.role || "").toLowerCase() === "admin";
+
+    await withTransaction(async (conn) => {
+      await recordActivity(conn, {
+        userLabel,
+        module: "User",
+        action: `Signed out (${req.user.userId})`,
+        detail: `User "${req.user.userId}" signed out at ${logoutTime}.`,
+        category: "Approvals",
+        alertTitle: isAdmin ? undefined : `Logout Alert — ${userLabel}`,
+        alertDetail: `${req.user.userId} signed out at ${logoutTime}`,
+        href: "/audit-logs",
+        forceAudience: "admin",
+      });
+    });
+
+    return res.json({ success: true, message: "Logged out" });
+  })
+);
+
 /**
  * Self-service login / access request: always lands as Pending until Admin approves.
  */
