@@ -160,6 +160,30 @@ async function runSchemaMigrations() {
   await ensureColumn("approvals", "admin_note", "TEXT NULL");
   await ensureColumn("maintenance_tickets", "admin_note", "TEXT NULL");
   await ensureColumn("maintenance_tickets", "completion_note", "TEXT NULL");
+
+  // 7. Ensure Web Push VAPID keys & subscriptions tables
+  await query(`
+    CREATE TABLE IF NOT EXISTS push_vapid_keys (
+      id TINYINT UNSIGNED PRIMARY KEY DEFAULT 1,
+      public_key TEXT NOT NULL,
+      private_key TEXT NOT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id VARCHAR(64) PRIMARY KEY,
+      endpoint_hash CHAR(64) NOT NULL UNIQUE,
+      user_id VARCHAR(64) NOT NULL,
+      role VARCHAR(32) NOT NULL DEFAULT 'Manager',
+      endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,
+      auth VARCHAR(255) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 }
 
 function ensureModule5AndFinanceSchema() {

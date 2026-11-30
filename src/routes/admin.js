@@ -6,10 +6,11 @@ const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapApproval, mapNotification, mapRolePermission, mapSystemSettings, mapUser } = require("../utils/formatters");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
+const { getVapidKeys, savePushSubscription, removePushSubscription } = require("../utils/push");
 
 const router = express.Router();
 router.use(
-  ["/notifications", "/action-items", "/approvals", "/users", "/settings", "/permissions"],
+  ["/notifications", "/action-items", "/approvals", "/users", "/settings", "/permissions", "/push"],
   requireAuth
 );
 
@@ -589,6 +590,38 @@ router.put(
     });
 
     res.json({ success: true, settings: updated });
+  })
+);
+
+// --- Web Push Subscriptions ---
+
+router.get(
+  "/push/vapid-public-key",
+  asyncHandler(async (req, res) => {
+    const keys = await getVapidKeys();
+    res.json({ success: true, publicKey: keys.publicKey });
+  })
+);
+
+router.post(
+  "/push/subscribe",
+  asyncHandler(async (req, res) => {
+    const { subscription } = req.body || {};
+    await savePushSubscription({
+      userId: req.user.userId,
+      role: req.user.role,
+      subscription,
+    });
+    res.json({ success: true });
+  })
+);
+
+router.post(
+  "/push/unsubscribe",
+  asyncHandler(async (req, res) => {
+    const { endpoint } = req.body || {};
+    await removePushSubscription(endpoint);
+    res.json({ success: true });
   })
 );
 

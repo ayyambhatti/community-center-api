@@ -74,6 +74,15 @@ async function recordActivity(conn, {
        VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
       [generateId("not"), category, alertTitle, alertDetail || detail, "Just now", href, audience]
     );
+    const { sendPushToAudience } = require("./push");
+    setImmediate(() => {
+      void sendPushToAudience({
+        audience,
+        title: alertTitle,
+        body: alertDetail || detail,
+        url: href,
+      });
+    });
   }
 }
 
