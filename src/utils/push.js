@@ -84,7 +84,7 @@ async function sendPushToAudience({ audience = "admin", title, body, url = "/not
       audience === "all"
         ? await query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions")
         : await query(
-            "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE LOWER(role) = 'admin'"
+            "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE LOWER(role) LIKE '%admin%' OR LOWER(role) LIKE '%trustee%'"
           );
 
     if (!subs.length) return;
@@ -108,14 +108,15 @@ async function sendPushToAudience({ audience = "admin", title, body, url = "/not
             payload
           );
         } catch (err) {
+          console.error("[push] delivery error:", err?.statusCode || err?.message, err?.body || "");
           if (err?.statusCode === 404 || err?.statusCode === 410) {
             await query("DELETE FROM push_subscriptions WHERE id = ?", [sub.id]).catch(() => {});
           }
         }
       })
     );
-  } catch {
-    // Non-blocking: never fail business transactions on push errors
+  } catch (err) {
+    console.error("[push] sendPushToAudience error:", err?.message || err);
   }
 }
 
