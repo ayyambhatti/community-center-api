@@ -67,6 +67,7 @@ router.post(
 
     const todayISO = dateISO || new Date().toISOString().slice(0, 10);
     const timeLabel = new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
@@ -165,6 +166,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const { logId } = req.body || {};
     const timeLabel = new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,

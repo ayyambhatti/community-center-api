@@ -7,6 +7,7 @@ function generateId(prefix) {
 
 function formatTimeLabel(date = new Date()) {
   return date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "2-digit",
     month: "short",
     hour: "2-digit",

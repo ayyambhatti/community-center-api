@@ -107,7 +107,12 @@ router.post(
       const receiptNo = `REC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const label =
         dateLabel ||
-        new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+        new Date().toLocaleDateString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
 
       await conn.execute(
         `INSERT INTO payments (
@@ -213,7 +218,12 @@ router.post(
       const id = generateId("exp");
       const label =
         dateLabel ||
-        new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+        new Date().toLocaleDateString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
 
       await conn.execute(
         `INSERT INTO expenses (id, title, category, amount, paid_to, date_label, status)
