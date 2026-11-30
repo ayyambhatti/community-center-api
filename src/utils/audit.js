@@ -57,10 +57,26 @@ async function recordActivity(conn, {
   alertDetail,
   href = "/dashboard",
   forceAudience,
+  actorUserId,
+  actorRole,
 }) {
   const executor = conn || { execute: (sql, params) => query(sql, params).then((rows) => [rows]) };
-  const settings = await getSystemSettings(conn);
-  const audience = forceAudience || (settings.route_all_alerts_to_admin ? "admin" : "all");
+  
+  // Cleanly determine audience:
+  // If explicitly specified by caller, use forceAudience.
+  // Otherwise:
+  // - If actor is Admin / Trustee -> notifications default to "manager" (so managers are notified of admin decisions/approvals).
+  // - If actor is Manager / Staff -> notifications default to "admin" (so Admins are notified of operational requests/submissions).
+  const isActorAdmin = actorRole && (
+    String(actorRole).toLowerCase().includes("admin") ||
+    String(actorRole).toLowerCase().includes("trustee")
+  );
+
+  let audience = forceAudience;
+  if (!audience) {
+    audience = isActorAdmin ? "manager" : "admin";
+  }
+
   const timeLabel = formatTimeLabel();
 
   await executor.execute(
@@ -70,11 +86,21 @@ async function recordActivity(conn, {
   );
 
   if (alertTitle) {
-    await executor.execute(
-      `INSERT INTO notifications (id, category, title, detail, time_label, unread, href, audience)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-      [generateId("not"), category, alertTitle, alertDetail || detail, "Just now", href, audience]
-    );
+    try {
+      await executor.execute(
+        `INSERT INTO notifications (id, category, title, detail, time_label, unread, href, audience, actor_user_id)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        [generateId("not"), category, alertTitle, alertDetail || detail, "Just now", href, audience, actorUserId || null]
+      );
+    } catch {
+      // Fallback in case column is being added
+      await executor.execute(
+        `INSERT INTO notifications (id, category, title, detail, time_label, unread, href, audience)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+        [generateId("not"), category, alertTitle, alertDetail || detail, "Just now", href, audience]
+      );
+    }
+
     const { sendPushToAudience } = require("./push");
     setImmediate(() => {
       void sendPushToAudience({
@@ -82,6 +108,7 @@ async function recordActivity(conn, {
         title: alertTitle,
         body: alertDetail || detail,
         url: href,
+        excludeUserId: actorUserId || null,
       });
     });
   }

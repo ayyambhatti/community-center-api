@@ -69,8 +69,14 @@ router.get(
       query("SELECT * FROM staff_attendance_logs ORDER BY created_at DESC LIMIT 200"),
       query("SELECT * FROM approvals ORDER BY created_at DESC"),
       isAdmin
-        ? query("SELECT * FROM notifications ORDER BY created_at DESC LIMIT 100")
-        : query("SELECT * FROM notifications WHERE audience = 'all' ORDER BY created_at DESC LIMIT 100"),
+        ? query(
+            "SELECT * FROM notifications WHERE (actor_user_id IS NULL OR LOWER(actor_user_id) != LOWER(?)) ORDER BY created_at DESC LIMIT 100",
+            [req.user?.userId || ""]
+          )
+        : query(
+            "SELECT * FROM notifications WHERE (audience IN ('all', 'manager')) AND (actor_user_id IS NULL OR LOWER(actor_user_id) != LOWER(?)) ORDER BY created_at DESC LIMIT 100",
+            [req.user?.userId || ""]
+          ),
       query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200"),
       query("SELECT * FROM action_items WHERE completed = 0 ORDER BY created_at ASC"),
       query("SELECT * FROM role_permissions ORDER BY role ASC, module ASC"),

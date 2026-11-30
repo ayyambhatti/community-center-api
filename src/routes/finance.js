@@ -169,6 +169,8 @@ router.post(
           : `Payment Received — ₹${numAmount.toLocaleString("en-IN")}`,
         alertDetail: `${booking.applicant_name} (#${booking.receipt_no} · ${mode})`,
         href: needsApproval ? "/approvals" : "/payments",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [rows] = await conn.execute("SELECT * FROM payments WHERE id = ? LIMIT 1", [id]);
@@ -257,6 +259,8 @@ router.post(
           : `Expense Recorded — ₹${numAmount.toLocaleString("en-IN")}`,
         alertDetail: `${String(title).trim()} · ${String(paidTo).trim()}`,
         href: "/payments?tab=expenses",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [rows] = await conn.execute("SELECT * FROM expenses WHERE id = ? LIMIT 1", [id]);
@@ -630,6 +634,8 @@ router.patch(
         alertTitle: `Deposit Refund (${nextStatus}) — #${current.booking_receipt_no}`,
         alertDetail: `${current.applicant_name} · ${current.event_title}`,
         href: `/deposits/${current.booking_receipt_no}`,
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [after] = await conn.execute("SELECT * FROM deposit_refunds WHERE id = ? LIMIT 1", [

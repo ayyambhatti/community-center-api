@@ -47,7 +47,7 @@ function mapSystemSettings(row) {
     baseRentPerFloor: Number(row.base_rent_per_floor),
     acSurchargePerFloor: Number(row.ac_surcharge_per_floor),
     defaultSecurityDeposit: Number(row.default_security_deposit),
-    electricityRatePerUnit: Number(row.electricity_rate_per_unit ?? 12),
+    electricityRatePerUnit: Number(row.electricity_rate_per_unit ?? 15),
     maxUploadSizeMb: Number(row.max_upload_size_mb ?? 5),
     requireFreeUseAdminApproval: Boolean(row.require_free_use_admin_approval),
     requireBookingAdminApproval: Boolean(row.require_booking_admin_approval ?? true),
@@ -104,7 +104,7 @@ function mapBooking(row) {
     postInspectionDone: Boolean(row.post_inspection_done),
     depositStatus: row.deposit_status,
     cancellationReason: row.cancellation_reason || undefined,
-    electricityRatePerUnit: Number(row.electricity_rate_per_unit ?? 12),
+    electricityRatePerUnit: Number(row.electricity_rate_per_unit ?? 15),
     electricityWaived: Boolean(row.electricity_waived),
     meterOpeningUnit:
       row.meter_opening_unit !== null && row.meter_opening_unit !== undefined

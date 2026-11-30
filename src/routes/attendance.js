@@ -147,6 +147,9 @@ router.post(
           : `${req.user.name} Checked In`,
         alertDetail: `Time: ${timeLabel}${distanceMeters !== null ? ` · ${distanceMeters}m from centre` : ""}`,
         href: needsOverrideApproval ? "/approvals" : "/attendance",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
+        forceAudience: "admin",
       });
 
       const [rows] = await conn.execute("SELECT * FROM staff_attendance_logs WHERE id = ? LIMIT 1", [id]);
@@ -210,6 +213,9 @@ router.post(
         alertTitle: `${targetRow.name} Checked Out`,
         alertDetail: `Check-out at ${timeLabel}`,
         href: "/attendance",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
+        forceAudience: "admin",
       });
 
       const [after] = await conn.execute("SELECT * FROM staff_attendance_logs WHERE id = ? LIMIT 1", [targetRow.id]);

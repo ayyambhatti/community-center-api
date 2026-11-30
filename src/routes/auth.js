@@ -84,6 +84,8 @@ router.post(
         alertDetail: `${user.user_id} signed in at ${lastLogin}`,
         href: "/audit-logs",
         forceAudience: "admin",
+        actorUserId: user.user_id,
+        actorRole: user.role,
       });
     });
 
@@ -129,6 +131,8 @@ router.post(
         alertDetail: `${req.user.userId} signed out at ${logoutTime}`,
         href: "/audit-logs",
         forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
     });
 
@@ -207,6 +211,7 @@ router.post(
         alertDetail: `User ID "${cleanUserId}" requested ${requestedRole} access.`,
         href: "/approvals",
         forceAudience: "admin",
+        actorUserId: cleanUserId,
       });
     });
 
@@ -262,6 +267,8 @@ router.post(
           alertDetail: `Open Users Management to set a new password for ${user.name}.`,
           href: "/users",
           forceAudience: "admin",
+          actorUserId: user.user_id,
+          actorRole: user.role,
         });
       });
     }
@@ -309,6 +316,8 @@ router.post(
         category: "Approvals",
         href: "/audit-logs",
         forceAudience: "admin",
+        actorUserId: user.user_id,
+        actorRole: user.role,
       });
     });
 

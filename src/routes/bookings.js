@@ -150,7 +150,7 @@ router.post(
       const depositStatus = isFreeUse || Number(deposit) <= 0 ? "N/A" : "Held";
       const electricityRatePerUnit = Math.max(
         0,
-        Number(body.electricityRatePerUnit ?? settings.electricity_rate_per_unit ?? 12)
+        Number(body.electricityRatePerUnit ?? settings.electricity_rate_per_unit ?? 15)
       );
       const electricityWaived =
         body.electricityWaived !== undefined ? (body.electricityWaived ? 1 : 0) : isFreeUse ? 1 : 0;
@@ -242,6 +242,8 @@ router.post(
           : `New Booking #${nextReceiptNo} — ${eventTitle}`,
         alertDetail: `${applicantName} · ${hall} (${dateLabel || dateISO})`,
         href: needsApproval ? "/approvals" : "/bookings",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [rows] = await conn.execute("SELECT * FROM bookings WHERE id = ? LIMIT 1", [bookingId]);
@@ -302,6 +304,9 @@ router.patch(
           alertTitle: `Cancellation Approval Needed — #${current.receipt_no}`,
           alertDetail: `${current.event_title} · ${current.applicant_name}`,
           href: "/approvals",
+          actorUserId: req.user.userId,
+          actorRole: req.user.role,
+          forceAudience: "admin",
         });
 
         return { booking: mapBooking(current), pendingApproval: true };
@@ -393,6 +398,8 @@ router.patch(
         alertTitle: `Booking #${current.receipt_no} Updated (${nextStatus})`,
         alertDetail: `${patch.eventTitle ?? current.event_title} · ${patch.applicantName ?? current.applicant_name}`,
         href: `/bookings/${current.receipt_no}`,
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [after] = await conn.execute("SELECT * FROM bookings WHERE id = ? LIMIT 1", [current.id]);
@@ -498,6 +505,9 @@ router.patch(
           alertTitle: `Customer Edit Approval Needed — ${existing.name}`,
           alertDetail: `Requested by ${req.user.name || req.user.role}`,
           href: "/approvals",
+          actorUserId: req.user.userId,
+          actorRole: req.user.role,
+          forceAudience: "admin",
         });
 
         return { applicant: mapApplicant(existing), pendingApproval: true };

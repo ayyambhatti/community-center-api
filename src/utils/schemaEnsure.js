@@ -141,13 +141,14 @@ async function runSchemaMigrations() {
   await ensureColumn(
     "system_settings",
     "electricity_rate_per_unit",
-    "DECIMAL(10,2) NOT NULL DEFAULT 12.00"
+    "DECIMAL(10,2) NOT NULL DEFAULT 15.00"
   );
   await ensureColumn(
     "bookings",
     "electricity_rate_per_unit",
-    "DECIMAL(10,2) NOT NULL DEFAULT 12.00"
+    "DECIMAL(10,2) NOT NULL DEFAULT 15.00"
   );
+  await query("UPDATE system_settings SET electricity_rate_per_unit = 15.00 WHERE electricity_rate_per_unit = 12.00").catch(() => {});
   await ensureColumn("bookings", "electricity_waived", "TINYINT(1) NOT NULL DEFAULT 0");
   await ensureColumn("bookings", "meter_opening_unit", "DECIMAL(12,2) NULL");
   await ensureColumn("bookings", "meter_opening_at", "DATETIME NULL");
@@ -184,6 +185,16 @@ async function runSchemaMigrations() {
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // 6. Ensure notifications table has actor_user_id column and flexible audience VARCHAR(32)
+  const notifActorCols = await query(`
+    SELECT COLUMN_NAME FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notifications' AND COLUMN_NAME = 'actor_user_id'
+  `);
+  if (notifActorCols.length === 0) {
+    await query("ALTER TABLE notifications ADD COLUMN actor_user_id VARCHAR(64) NULL AFTER href");
+  }
+  await query("ALTER TABLE notifications MODIFY COLUMN audience VARCHAR(32) NOT NULL DEFAULT 'admin'");
 }
 
 function ensureModule5AndFinanceSchema() {

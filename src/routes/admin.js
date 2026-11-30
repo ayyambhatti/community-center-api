@@ -23,7 +23,7 @@ router.patch(
     if (isAdmin) {
       await query("UPDATE notifications SET unread = 0");
     } else {
-      await query("UPDATE notifications SET unread = 0 WHERE audience = 'all'");
+      await query("UPDATE notifications SET unread = 0 WHERE audience IN ('all', 'manager')");
     }
     res.json({ success: true });
   })
@@ -105,6 +105,8 @@ router.put(
         category: "Approvals",
         href: "/users",
         forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
     });
 
@@ -311,7 +313,9 @@ router.patch(
         alertTitle: `${current.type} ${status}`,
         alertDetail: `${current.title} · ${current.amount_label}${noteSuffix}`,
         href: targetHref,
-        forceAudience: "all",
+        forceAudience: "manager",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [after] = await conn.execute("SELECT * FROM approvals WHERE id = ? LIMIT 1", [id]);
@@ -365,6 +369,9 @@ router.post(
         detail: `${name.trim()} (${role}) — Approved by Admin`,
         category: "Approvals",
         href: "/users",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
     });
 
@@ -457,6 +464,9 @@ router.patch(
         detail: `${name ?? current.name} (${role ?? current.role}) · ${nextActive ? "Active" : "Disabled"} · ${nextApproval}${password ? " · Password updated" : ""}`,
         category: "Approvals",
         href: "/users",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [after] = await conn.execute(
@@ -496,6 +506,9 @@ router.delete(
         detail: target.name,
         category: "Approvals",
         href: "/users",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
     });
 
@@ -562,7 +575,7 @@ router.put(
           Number(body.baseRentPerFloor ?? current.base_rent_per_floor),
           Number(body.acSurchargePerFloor ?? current.ac_surcharge_per_floor),
           Number(body.defaultSecurityDeposit ?? current.default_security_deposit),
-          Math.max(0, Number(body.electricityRatePerUnit ?? current.electricity_rate_per_unit ?? 12)),
+          Math.max(0, Number(body.electricityRatePerUnit ?? current.electricity_rate_per_unit ?? 15)),
           Number(body.maxUploadSizeMb ?? current.max_upload_size_mb ?? 5),
           boolVal(body.requireFreeUseAdminApproval, current.require_free_use_admin_approval),
           boolVal(body.requireBookingAdminApproval, current.require_booking_admin_approval ?? 1),
@@ -583,6 +596,9 @@ router.put(
         detail: `Geofence ${Number(body.geofenceRadiusMeters ?? current.geofence_radius_meters)}m · Rent ₹${Number(body.baseRentPerFloor ?? current.base_rent_per_floor)}/floor`,
         category: "Approvals",
         href: "/settings",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const after = await getSystemSettings(conn);

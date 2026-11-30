@@ -247,6 +247,8 @@ router.post(
         alertTitle: `New Repair Ticket ${ticketNo}`,
         alertDetail: `${String(title).trim()} · ${location} (${priority})`,
         href: needsApproval ? "/approvals" : "/maintenance",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [rows] = await conn.execute("SELECT * FROM maintenance_tickets WHERE id = ? LIMIT 1", [id]);
@@ -355,7 +357,9 @@ router.patch(
           alertTitle: `Ticket ${current.ticket_no} marked ${nextStatus}`,
           alertDetail: `${current.title}${noteSuffix}`,
           href: "/maintenance",
-          forceAudience: "all",
+          actorUserId: req.user.userId,
+          actorRole: req.user.role,
+          forceAudience: isAdminActor ? "manager" : "admin",
         });
       }
 
@@ -779,6 +783,8 @@ router.patch(
             ? `${unitsConsumed} units · Electricity ₹${electricityCharge.toLocaleString("en-IN")}`
             : `Opening: ${nextOpening} units`,
         href: `/inspections/${booking.receipt_no}`,
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       const [after] = await conn.execute("SELECT * FROM bookings WHERE id = ? LIMIT 1", [
@@ -876,7 +882,7 @@ router.post(
       // Compute electricity bill from booking's recorded opening/closing meter readings
       let electricityUnits = 0;
       let electricityCharge = 0;
-      let electricityRate = Number(targetBooking?.electricity_rate_per_unit ?? 12);
+      let electricityRate = Number(targetBooking?.electricity_rate_per_unit ?? 15);
       const hasOpening =
         targetBooking?.meter_opening_unit !== null &&
         targetBooking?.meter_opening_unit !== undefined;
@@ -898,11 +904,12 @@ router.post(
         }
       }
 
-      const totalDeduction = checklistDeduction + electricityCharge;
+      // Electricity is NOT deducted from security deposits; security deposit deductions are strictly damage items.
+      const totalDeduction = checklistDeduction;
 
       if (mode === "After Event" && totalDeduction > heldAmount) {
         const err = new Error(
-          `Total deduction (₹${totalDeduction.toLocaleString("en-IN")}) cannot exceed held security deposit (₹${heldAmount.toLocaleString("en-IN")}).`
+          `Damage deduction (₹${totalDeduction.toLocaleString("en-IN")}) cannot exceed held security deposit (₹${heldAmount.toLocaleString("en-IN")}).`
         );
         err.statusCode = 400;
         throw err;
@@ -939,11 +946,6 @@ router.post(
       const noteParts = issues.map(
         (i) => `${i.note || i.label} (₹${Math.round(Number(i.issueCost || 0))})`
       );
-      if (electricityCharge > 0) {
-        noteParts.push(
-          `Electricity ${electricityUnits} units @ ₹${electricityRate}/unit (₹${electricityCharge})`
-        );
-      }
       const deductionNote =
         noteParts.length > 0 ? noteParts.join(", ") : "Hall checked — zero damage";
 
@@ -1042,21 +1044,6 @@ router.post(
             );
           }
 
-          if (electricityCharge > 0 && targetBooking) {
-            const meterPhotosCount = countByItem.get("meter-closing") || 0;
-            await conn.execute(
-              `INSERT INTO deposit_deduction_items (id, refund_id, item, location, photos_count, amount)
-               VALUES (?, ?, ?, 'Electricity Meter', ?, ?)`,
-              [
-                generateId("dd"),
-                refund.id,
-                `Electricity Bill — ${electricityUnits} units @ ₹${electricityRate}/unit (${Number(targetBooking.meter_opening_unit)} → ${Number(targetBooking.meter_closing_unit)})`,
-                meterPhotosCount,
-                electricityCharge,
-              ]
-            );
-          }
-
           await conn.execute(
             `UPDATE deposit_refunds
              SET deduction_amount = ?, deduction_note = ?, inspection_ref = ?,
@@ -1077,6 +1064,52 @@ router.post(
         }
       }
 
+      // 4. Record Closure Payment if manager collected amount at closure
+      const closurePayment = req.body?.closurePayment;
+      const closureAmount = Math.max(0, Math.round(Number(closurePayment?.amount || 0)));
+      if (closureAmount > 0 && targetBooking) {
+        const paymentId = generateId("pay");
+        const [maxRows] = await conn.execute(
+          "SELECT MAX(CAST(SUBSTRING(receipt_no, 5) AS UNSIGNED)) AS max_num FROM payments WHERE receipt_no LIKE 'REC-%'"
+        );
+        const nextReceiptNo = `REC-${String((maxRows[0]?.max_num || 1000) + 1).padStart(4, "0")}`;
+        const payMode = closurePayment?.mode || "Cash";
+        const payRef = closurePayment?.reference || `Closure settlement #${effectiveReceiptNo}`;
+
+        await conn.execute(
+          `INSERT INTO payments (id, receipt_no, booking_id, applicant_name, type, amount, mode, reference, date_label, date_iso, status)
+           VALUES (?, ?, ?, ?, 'Balance', ?, ?, ?, ?, CURDATE(), 'Recorded')`,
+          [
+            paymentId,
+            nextReceiptNo,
+            targetBooking.id,
+            targetBooking.applicant_name,
+            closureAmount,
+            payMode,
+            payRef,
+            new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+          ]
+        );
+
+        await conn.execute("UPDATE bookings SET paid = paid + ? WHERE id = ?", [
+          closureAmount,
+          targetBooking.id,
+        ]);
+
+        await recordActivity(conn, {
+          userLabel: req.user.name || req.user.role,
+          module: "Payment",
+          action: `Recorded closure payment ₹${closureAmount.toLocaleString("en-IN")}`,
+          detail: `Receipt ${nextReceiptNo} for #${targetBooking.receipt_no} (${targetBooking.applicant_name}, ${payMode})`,
+          category: "Money",
+          alertTitle: `Payment Received — ₹${closureAmount.toLocaleString("en-IN")}`,
+          alertDetail: `${targetBooking.applicant_name} (#${targetBooking.receipt_no} · ${payMode})`,
+          href: `/payments?search=${nextReceiptNo}`,
+          actorUserId: req.user.userId,
+          actorRole: req.user.role,
+        });
+      }
+
       await recordActivity(conn, {
         userLabel: req.user.name || req.user.role,
         module: "Maintenance",
@@ -1086,6 +1119,8 @@ router.post(
         alertTitle: `${mode} Inspection Saved — #${effectiveReceiptNo}`,
         alertDetail: `Deduction ₹${totalDeduction.toLocaleString("en-IN")} · ${deductionNote}`,
         href: updatedRefund ? `/deposits/${updatedRefund.bookingReceiptNo}` : "/maintenance",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
       });
 
       let updatedBooking = null;

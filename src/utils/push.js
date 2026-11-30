@@ -74,18 +74,47 @@ async function removePushSubscription(endpoint) {
   await query("DELETE FROM push_subscriptions WHERE endpoint_hash = ?", [hashEndpoint(endpoint)]);
 }
 
-async function sendPushToAudience({ audience = "admin", title, body, url = "/notifications" }) {
+async function sendPushToAudience({
+  audience = "admin",
+  title,
+  body,
+  url = "/notifications",
+  excludeUserId = null,
+}) {
   if (!title) return;
   try {
     const keys = await getVapidKeys();
     webpush.setVapidDetails("mailto:admin@hmyvalibhoycc-dhari.com", keys.publicKey, keys.privateKey);
 
-    const subs =
-      audience === "all"
-        ? await query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions")
-        : await query(
-            "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE LOWER(role) LIKE '%admin%' OR LOWER(role) LIKE '%trustee%'"
-          );
+    let querySql = "";
+    const params = [];
+
+    const normAudience = String(audience || "admin").toLowerCase();
+
+    if (normAudience === "all") {
+      querySql = "SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions";
+      if (excludeUserId) {
+        querySql += " WHERE LOWER(user_id) != LOWER(?)";
+        params.push(String(excludeUserId).trim());
+      }
+    } else if (normAudience === "manager" || normAudience === "staff") {
+      querySql =
+        "SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE LOWER(role) NOT LIKE '%admin%' AND LOWER(role) NOT LIKE '%trustee%'";
+      if (excludeUserId) {
+        querySql += " AND LOWER(user_id) != LOWER(?)";
+        params.push(String(excludeUserId).trim());
+      }
+    } else {
+      // Default: "admin"
+      querySql =
+        "SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE (LOWER(role) LIKE '%admin%' OR LOWER(role) LIKE '%trustee%')";
+      if (excludeUserId) {
+        querySql += " AND LOWER(user_id) != LOWER(?)";
+        params.push(String(excludeUserId).trim());
+      }
+    }
+
+    const subs = await query(querySql, params);
 
     if (!subs.length) return;
 
