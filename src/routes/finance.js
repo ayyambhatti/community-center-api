@@ -1,6 +1,6 @@
 const express = require("express");
 const { query, withTransaction } = require("../config/db");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapPayment, mapExpense, mapDepositRefund } = require("../utils/formatters");
@@ -24,6 +24,7 @@ router.get(
 
 router.post(
   "/payments",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     const {
       bookingId,
@@ -187,6 +188,7 @@ router.get(
 
 router.post(
   "/expenses",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     const { title, category = "Supplies", amount, paidTo, dateLabel } = req.body || {};
     const numAmount = Math.round(Number(amount));
@@ -301,6 +303,7 @@ router.get(
 
 router.post(
   "/deposit-refunds",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const {
@@ -427,6 +430,7 @@ router.post(
 
 router.patch(
   "/deposit-refunds/:id",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { id } = req.params;

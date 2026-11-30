@@ -1,6 +1,6 @@
 const express = require("express");
 const { query, withTransaction } = require("../config/db");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapApplicant, mapBooking } = require("../utils/formatters");
@@ -50,6 +50,7 @@ router.get(
 
 router.post(
   "/bookings",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const body = req.body || {};
@@ -253,6 +254,7 @@ router.post(
 
 router.patch(
   "/bookings/:id",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const patch = req.body || {};
@@ -415,6 +417,7 @@ router.get(
 
 router.post(
   "/applicants",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     const { name, phone = "", address = "", idProofMasked = "", notes = "", preferences = [] } = req.body || {};
     if (!name || !String(name).trim()) {
@@ -446,6 +449,7 @@ router.post(
 
 router.patch(
   "/applicants/:id",
+  requireRole("Admin", "Manager", "Accountant"),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
     const body = req.body || {};
