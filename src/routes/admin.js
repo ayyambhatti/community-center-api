@@ -126,8 +126,10 @@ router.patch(
   "/approvals/:id",
   requireRole("Admin"),
   asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
     const { id } = req.params;
     const { status } = req.body || {};
+    const adminNote = typeof req.body?.adminNote === "string" ? req.body.adminNote.trim() || null : null;
     if (!["Approved", "Rejected"].includes(status)) {
       return res.status(400).json({ success: false, message: "Status must be Approved or Rejected." });
     }
@@ -153,8 +155,8 @@ router.patch(
       }
 
       await conn.execute(
-        "UPDATE approvals SET status = ?, decided_by = ?, decided_at = NOW() WHERE id = ?",
-        [status, req.user.name || req.user.userId, id]
+        "UPDATE approvals SET status = ?, decided_by = ?, decided_at = NOW(), admin_note = ? WHERE id = ?",
+        [status, req.user.name || req.user.userId, adminNote, id]
       );
 
       // Cascade Admin approval decision to target record
@@ -195,8 +197,13 @@ router.patch(
       } else if (current.type === "Repair Cost" || current.type === "Hall Block") {
         if (status === "Approved") {
           await conn.execute(
-            "UPDATE maintenance_tickets SET status = 'Approved' WHERE ticket_no = ? AND status = 'Pending'",
-            [current.reference_no]
+            "UPDATE maintenance_tickets SET status = 'Approved', admin_note = COALESCE(?, admin_note) WHERE ticket_no = ? AND status = 'Pending'",
+            [adminNote, current.reference_no]
+          );
+        } else if (adminNote) {
+          await conn.execute(
+            "UPDATE maintenance_tickets SET admin_note = ? WHERE ticket_no = ?",
+            [adminNote, current.reference_no]
           );
         }
       } else if (current.type === "Record Payment") {
@@ -282,15 +289,28 @@ router.patch(
         }
       }
 
+      const noteSuffix = adminNote ? ` — Admin Note: "${adminNote}"` : "";
+      const targetHref =
+        current.type === "Repair Cost" || current.type === "Hall Block"
+          ? "/maintenance"
+          : current.type === "Deposit Refund"
+            ? `/deposits/${current.reference_no}`
+            : current.type === "Booking" ||
+                current.type === "Free Hall Use" ||
+                current.type === "Booking Cancellation"
+              ? `/bookings/${current.reference_no}`
+              : "/approvals";
+
       await recordActivity(conn, {
         userLabel: req.user.name || "Admin",
         module: "Approval",
         action: `${status} ${current.type}`,
-        detail: `${current.title} (${current.amount_label})`,
+        detail: `${current.title} (${current.amount_label})${noteSuffix}`,
         category: "Approvals",
         alertTitle: `${current.type} ${status}`,
-        alertDetail: `${current.title} · ${current.amount_label}`,
-        href: "/approvals",
+        alertDetail: `${current.title} · ${current.amount_label}${noteSuffix}`,
+        href: targetHref,
+        forceAudience: "all",
       });
 
       const [after] = await conn.execute("SELECT * FROM approvals WHERE id = ? LIMIT 1", [id]);

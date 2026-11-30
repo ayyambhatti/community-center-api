@@ -218,6 +218,8 @@ function mapMaintenanceTicket(row, quotations = [], { includePhotoData = false }
     blockDateISO: row.block_date_iso || undefined,
     blockFrom: row.block_from || undefined,
     blockTo: row.block_to || undefined,
+    adminNote: row.admin_note || undefined,
+    completionNote: row.completion_note || undefined,
   };
 }
 
@@ -274,6 +276,9 @@ function mapApproval(row) {
     requester: row.requester,
     referenceNo: row.reference_no,
     status: row.status,
+    adminNote: row.admin_note || undefined,
+    decidedBy: row.decided_by || undefined,
+    decidedAt: row.decided_at || undefined,
   };
 }
 

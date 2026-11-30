@@ -260,11 +260,15 @@ router.post(
 router.patch(
   "/tickets/:id",
   asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
     const { id } = req.params;
     const { status, photos } = req.body || {};
+    const adminNote = typeof req.body?.adminNote === "string" ? req.body.adminNote.trim() || null : null;
+    const completionNote =
+      typeof req.body?.completionNote === "string" ? req.body.completionNote.trim() || null : null;
 
-    if (!status && !Array.isArray(photos)) {
-      return res.status(400).json({ success: false, message: "Status or photos are required." });
+    if (!status && !Array.isArray(photos) && adminNote === null && completionNote === null) {
+      return res.status(400).json({ success: false, message: "Status, photos, or note are required." });
     }
 
     if (status !== undefined && !VALID_TICKET_STATUSES.has(status)) {
@@ -315,30 +319,42 @@ router.patch(
         : JSON.stringify(current.photos_json || []);
 
       await conn.execute(
-        "UPDATE maintenance_tickets SET status = ?, photos_json = ? WHERE id = ?",
-        [nextStatus, nextPhotosJson, current.id]
+        `UPDATE maintenance_tickets
+         SET status = ?,
+             photos_json = ?,
+             admin_note = COALESCE(?, admin_note),
+             completion_note = COALESCE(?, completion_note)
+         WHERE id = ?`,
+        [nextStatus, nextPhotosJson, isAdminActor ? adminNote : null, completionNote, current.id]
       );
 
       // If Admin directly approves a Pending ticket here, also mark matching pending approval Approved
       if (status === "Approved" && current.status === "Pending") {
         await conn.execute(
           `UPDATE approvals
-           SET status = 'Approved', decided_by = ?, decided_at = NOW()
+           SET status = 'Approved', decided_by = ?, decided_at = NOW(), admin_note = COALESCE(?, admin_note)
            WHERE reference_no = ? AND type IN ('Repair Cost', 'Hall Block') AND status = 'Pending'`,
-          [req.user.name || req.user.userId, current.ticket_no]
+          [req.user.name || req.user.userId, adminNote, current.ticket_no]
         );
       }
 
       if (status && status !== current.status) {
+        const noteSuffix =
+          adminNote && isAdminActor
+            ? ` — Admin Note: "${adminNote}"`
+            : completionNote
+              ? ` — Note: "${completionNote}"`
+              : "";
         await recordActivity(conn, {
           userLabel: req.user.name || req.user.role,
           module: "Maintenance",
           action: `Updated ticket ${current.ticket_no} -> ${nextStatus}`,
-          detail: current.title,
+          detail: `${current.title}${noteSuffix}`,
           category: "Repairs",
           alertTitle: `Ticket ${current.ticket_no} marked ${nextStatus}`,
-          alertDetail: current.title,
+          alertDetail: `${current.title}${noteSuffix}`,
           href: "/maintenance",
+          forceAudience: "all",
         });
       }
 

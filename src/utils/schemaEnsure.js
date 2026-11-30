@@ -155,6 +155,11 @@ async function runSchemaMigrations() {
   await ensureColumn("bookings", "meter_closing_unit", "DECIMAL(12,2) NULL");
   await ensureColumn("bookings", "meter_closing_at", "DATETIME NULL");
   await ensureColumn("bookings", "meter_closing_by", "VARCHAR(100) NULL");
+
+  // 6. Ensure admin communication notes on approvals & maintenance_tickets
+  await ensureColumn("approvals", "admin_note", "TEXT NULL");
+  await ensureColumn("maintenance_tickets", "admin_note", "TEXT NULL");
+  await ensureColumn("maintenance_tickets", "completion_note", "TEXT NULL");
 }
 
 function ensureModule5AndFinanceSchema() {

@@ -195,6 +195,8 @@ CREATE TABLE IF NOT EXISTS maintenance_tickets (
   block_date_iso CHAR(10) NULL,
   block_from VARCHAR(32) NULL,
   block_to VARCHAR(32) NULL,
+  admin_note TEXT NULL,
+  completion_note TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -286,6 +288,7 @@ CREATE TABLE IF NOT EXISTS approvals (
   reference_no VARCHAR(64) NOT NULL,
   status ENUM('Pending', 'Approved', 'Rejected') NOT NULL DEFAULT 'Pending',
   metadata_json JSON NULL,
+  admin_note TEXT NULL,
   decided_by VARCHAR(64) NULL,
   decided_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
