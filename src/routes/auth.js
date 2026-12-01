@@ -98,17 +98,20 @@ router.post(
 
     let loginDistanceLabel = "";
     if (hasCoords) {
+      const numLat = Number(rawLat);
+      const numLon = Number(rawLon);
       const distMeters = calculateDistanceMeters(
-        Number(rawLat),
-        Number(rawLon),
+        numLat,
+        numLon,
         Number(settings.geofence_latitude),
         Number(settings.geofence_longitude)
       );
       const radiusMeters = Number(settings.geofence_radius_meters || 200);
       const inFence = isWithinGeofence(distMeters, radiusMeters);
+      const gpsLabel = `GPS ${numLat.toFixed(6)}, ${numLon.toFixed(6)}`;
       loginDistanceLabel = inFence
-        ? ` (${distMeters}m · inside premises)`
-        : ` (${distMeters}m away · OUTSIDE premises, limit ${radiusMeters}m)`;
+        ? ` (${distMeters}m · inside premises · ${gpsLabel})`
+        : ` (${distMeters}m away · OUTSIDE premises, limit ${radiusMeters}m · ${gpsLabel})`;
     }
 
     const lastLogin = formatTimeLabel();
@@ -166,6 +169,18 @@ router.post(
     const radiusMeters = Number.isFinite(Number(req.body?.radiusMeters))
       ? Math.round(Number(req.body.radiusMeters))
       : null;
+    const logoutLat = Number(req.body?.latitude);
+    const logoutLon = Number(req.body?.longitude);
+    const hasLogoutCoords =
+      req.body?.latitude !== undefined &&
+      req.body?.latitude !== null &&
+      req.body?.longitude !== undefined &&
+      req.body?.longitude !== null &&
+      Number.isFinite(logoutLat) &&
+      Number.isFinite(logoutLon);
+    const logoutGpsText = hasLogoutCoords
+      ? ` · GPS ${logoutLat.toFixed(6)}, ${logoutLon.toFixed(6)}`
+      : "";
 
     await withTransaction(async (conn) => {
       await recordActivity(conn, {
@@ -179,7 +194,7 @@ router.post(
               distanceMeters !== null
                 ? ` (${distanceMeters}m away${radiusMeters !== null ? `, limit ${radiusMeters}m` : ""})`
                 : " (GPS unavailable/denied)"
-            }.`
+            }${logoutGpsText}.`
           : `User "${req.user.userId}" signed out at ${logoutTime}.`,
         category: isGeofenceTimeout ? "Attendance" : "Approvals",
         alertTitle: isAdmin
@@ -188,7 +203,7 @@ router.post(
             ? `Auto-Logout (Out of Premises) — ${userLabel}`
             : `Logout Alert — ${userLabel}`,
         alertDetail: isGeofenceTimeout
-          ? `Out of premises > 15 min${distanceMeters !== null ? ` · ${distanceMeters}m away` : ""} · ${logoutTime}`
+          ? `Out of premises > 15 min${distanceMeters !== null ? ` · ${distanceMeters}m away` : ""}${logoutGpsText} · ${logoutTime}`
           : `${req.user.userId} signed out at ${logoutTime}`,
         href: "/audit-logs",
         forceAudience: "admin",
