@@ -195,6 +195,10 @@ async function runSchemaMigrations() {
     await query("ALTER TABLE notifications ADD COLUMN actor_user_id VARCHAR(64) NULL AFTER href");
   }
   await query("ALTER TABLE notifications MODIFY COLUMN audience VARCHAR(32) NOT NULL DEFAULT 'admin'");
+
+  // 7. Widen bookings event_title / event_type columns so manual occasion details under Others fit cleanly
+  await query("ALTER TABLE bookings MODIFY COLUMN event_title VARCHAR(255) NOT NULL");
+  await query("ALTER TABLE bookings MODIFY COLUMN event_type VARCHAR(160) NOT NULL");
 }
 
 function ensureModule5AndFinanceSchema() {

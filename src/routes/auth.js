@@ -109,6 +109,35 @@ router.post(
       const radiusMeters = Number(settings.geofence_radius_meters || 200);
       const inFence = isWithinGeofence(distMeters, radiusMeters);
       const gpsLabel = `GPS ${numLat.toFixed(6)}, ${numLon.toFixed(6)}`;
+
+      if (gpsRequired && !inFence) {
+        const distLabel =
+          distMeters >= 1000 ? `${(distMeters / 1000).toFixed(2)} km` : `${distMeters}m`;
+        await withTransaction(async (conn) => {
+          await recordActivity(conn, {
+            userLabel: `${user.name} (${user.role})`,
+            module: "User",
+            action: `Blocked off-site login (${user.user_id})`,
+            detail: `Blocked sign-in for "${user.user_id}" — ${distLabel} away (limit ${radiusMeters}m · ${gpsLabel}).`,
+            category: "Approvals",
+            alertTitle: `Blocked Off-Site Login — ${user.name} (${user.role})`,
+            alertDetail: `${user.user_id} tried to sign in ${distLabel} away (limit ${radiusMeters}m · ${gpsLabel})`,
+            href: "/audit-logs",
+            forceAudience: "admin",
+            actorUserId: user.user_id,
+            actorRole: user.role,
+          });
+        });
+
+        return res.status(403).json({
+          success: false,
+          code: "OUTSIDE_GEOFENCE",
+          distanceMeters: distMeters,
+          radiusMeters,
+          message: `Login denied: you are ${distLabel} away from the community centre premises (allowed radius: ${radiusMeters}m). Sign in is only allowed from inside the premises.`,
+        });
+      }
+
       loginDistanceLabel = inFence
         ? ` (${distMeters}m · inside premises · ${gpsLabel})`
         : ` (${distMeters}m away · OUTSIDE premises, limit ${radiusMeters}m · ${gpsLabel})`;

@@ -76,8 +76,8 @@ CREATE TABLE IF NOT EXISTS applicants (
 CREATE TABLE IF NOT EXISTS bookings (
   id VARCHAR(64) PRIMARY KEY,
   receipt_no VARCHAR(32) NOT NULL UNIQUE,
-  event_title VARCHAR(180) NOT NULL,
-  event_type VARCHAR(80) NOT NULL,
+  event_title VARCHAR(255) NOT NULL,
+  event_type VARCHAR(160) NOT NULL,
   applicant_id VARCHAR(64) NULL,
   applicant_name VARCHAR(150) NOT NULL,
   phone VARCHAR(32) NOT NULL,

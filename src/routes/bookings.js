@@ -166,8 +166,8 @@ router.post(
         [
           bookingId,
           nextReceiptNo,
-          eventTitle,
-          eventType,
+          String(eventTitle).trim().slice(0, 255),
+          String(eventType || "Wedding").trim().slice(0, 160),
           resolvedApplicantId,
           applicantName,
           phone,
@@ -349,8 +349,8 @@ router.patch(
              is_free_use = ?, payment_mode = ?, status = ?, cancellation_reason = ?, notes = ?
          WHERE id = ?`,
         [
-          patch.eventTitle ?? current.event_title,
-          patch.eventType ?? current.event_type,
+          patch.eventTitle !== undefined ? String(patch.eventTitle).trim().slice(0, 255) : current.event_title,
+          patch.eventType !== undefined ? String(patch.eventType).trim().slice(0, 160) : current.event_type,
           patch.applicantName ?? current.applicant_name,
           patch.phone ?? current.phone,
           nextHall,
