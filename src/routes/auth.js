@@ -7,6 +7,7 @@ const { requireAuth } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, formatTimeLabel, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapUser } = require("../utils/formatters");
+const { calculateDistanceMeters, isWithinGeofence } = require("../utils/geofence");
 
 const router = express.Router();
 const ALLOWED_SELF_REGISTER_ROLES = new Set(["Manager", "Accountant", "Staff"]);
@@ -71,6 +72,45 @@ router.post(
       });
     }
 
+    const isNonAdmin = String(user.role || "").toLowerCase() !== "admin";
+    const settings = await getSystemSettings();
+    const gpsRequired = isNonAdmin && Boolean(settings.require_gps_for_check_in);
+
+    const rawLat = req.body?.latitude;
+    const rawLon = req.body?.longitude;
+    const hasCoords =
+      Boolean(req.body?.gpsGranted) &&
+      rawLat !== undefined &&
+      rawLat !== null &&
+      rawLon !== undefined &&
+      rawLon !== null &&
+      Number.isFinite(Number(rawLat)) &&
+      Number.isFinite(Number(rawLon));
+
+    if (gpsRequired && !hasCoords) {
+      return res.status(200).json({
+        success: false,
+        requiresLocation: true,
+        code: "LOCATION_REQUIRED",
+        message: "Location permission is required to sign in as Manager or Staff.",
+      });
+    }
+
+    let loginDistanceLabel = "";
+    if (hasCoords) {
+      const distMeters = calculateDistanceMeters(
+        Number(rawLat),
+        Number(rawLon),
+        Number(settings.geofence_latitude),
+        Number(settings.geofence_longitude)
+      );
+      const radiusMeters = Number(settings.geofence_radius_meters || 200);
+      const inFence = isWithinGeofence(distMeters, radiusMeters);
+      loginDistanceLabel = inFence
+        ? ` (${distMeters}m · inside premises)`
+        : ` (${distMeters}m away · OUTSIDE premises, limit ${radiusMeters}m)`;
+    }
+
     const lastLogin = formatTimeLabel();
     await withTransaction(async (conn) => {
       await conn.execute("UPDATE users SET last_login = ? WHERE id = ?", [lastLogin, user.id]);
@@ -78,10 +118,10 @@ router.post(
         userLabel: `${user.name} (${user.role})`,
         module: "User",
         action: `Signed in (${user.user_id})`,
-        detail: `User "${user.user_id}" signed in at ${lastLogin}.`,
+        detail: `User "${user.user_id}" signed in at ${lastLogin}${loginDistanceLabel}.`,
         category: "Approvals",
         alertTitle: user.role === "Admin" ? undefined : `Login Alert — ${user.name} (${user.role})`,
-        alertDetail: `${user.user_id} signed in at ${lastLogin}`,
+        alertDetail: `${user.user_id} signed in at ${lastLogin}${loginDistanceLabel}`,
         href: "/audit-logs",
         forceAudience: "admin",
         actorUserId: user.user_id,
@@ -119,16 +159,37 @@ router.post(
     const logoutTime = formatTimeLabel();
     const userLabel = `${req.user.name || req.user.userId} (${req.user.role || "Staff"})`;
     const isAdmin = String(req.user.role || "").toLowerCase() === "admin";
+    const isGeofenceTimeout = req.body?.reason === "geofence_timeout";
+    const distanceMeters = Number.isFinite(Number(req.body?.distanceMeters))
+      ? Math.round(Number(req.body.distanceMeters))
+      : null;
+    const radiusMeters = Number.isFinite(Number(req.body?.radiusMeters))
+      ? Math.round(Number(req.body.radiusMeters))
+      : null;
 
     await withTransaction(async (conn) => {
       await recordActivity(conn, {
         userLabel,
         module: "User",
-        action: `Signed out (${req.user.userId})`,
-        detail: `User "${req.user.userId}" signed out at ${logoutTime}.`,
-        category: "Approvals",
-        alertTitle: isAdmin ? undefined : `Logout Alert — ${userLabel}`,
-        alertDetail: `${req.user.userId} signed out at ${logoutTime}`,
+        action: isGeofenceTimeout
+          ? `Auto-logged out — out of premises 15 min (${req.user.userId})`
+          : `Signed out (${req.user.userId})`,
+        detail: isGeofenceTimeout
+          ? `User "${req.user.userId}" was automatically logged out at ${logoutTime} after staying outside premises for 15 minutes${
+              distanceMeters !== null
+                ? ` (${distanceMeters}m away${radiusMeters !== null ? `, limit ${radiusMeters}m` : ""})`
+                : " (GPS unavailable/denied)"
+            }.`
+          : `User "${req.user.userId}" signed out at ${logoutTime}.`,
+        category: isGeofenceTimeout ? "Attendance" : "Approvals",
+        alertTitle: isAdmin
+          ? undefined
+          : isGeofenceTimeout
+            ? `Auto-Logout (Out of Premises) — ${userLabel}`
+            : `Logout Alert — ${userLabel}`,
+        alertDetail: isGeofenceTimeout
+          ? `Out of premises > 15 min${distanceMeters !== null ? ` · ${distanceMeters}m away` : ""} · ${logoutTime}`
+          : `${req.user.userId} signed out at ${logoutTime}`,
         href: "/audit-logs",
         forceAudience: "admin",
         actorUserId: req.user.userId,
