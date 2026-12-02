@@ -609,6 +609,59 @@ router.put(
   })
 );
 
+router.post(
+  "/settings/reset-test-data",
+  requireRole("Admin"),
+  asyncHandler(async (req, res) => {
+    if (req.body?.confirm !== "CLEAR_TEST_DATA") {
+      return res.status(400).json({
+        success: false,
+        message: "Confirmation token CLEAR_TEST_DATA is required.",
+      });
+    }
+
+    await ensureModule5AndFinanceSchema();
+
+    const tablesToClear = [
+      "inspection_photos",
+      "booking_hall_checks",
+      "maintenance_quotations",
+      "maintenance_tickets",
+      "deposit_deduction_items",
+      "deposit_refunds",
+      "payments",
+      "expenses",
+      "bookings",
+      "applicants",
+      "staff_attendance_logs",
+      "staff_attendance",
+      "approvals",
+      "notifications",
+      "action_items",
+      "audit_logs",
+    ];
+
+    const deletedCounts = {};
+    let totalDeleted = 0;
+
+    await withTransaction(async (conn) => {
+      for (const table of tablesToClear) {
+        const [result] = await conn.execute(`DELETE FROM ${table}`);
+        const count = Number(result?.affectedRows || 0);
+        deletedCounts[table] = count;
+        totalDeleted += count;
+      }
+    });
+
+    res.json({
+      success: true,
+      totalDeleted,
+      deletedCounts,
+      message: `Cleared ${totalDeleted} test record(s). User accounts and system settings were preserved.`,
+    });
+  })
+);
+
 // --- Web Push Subscriptions ---
 
 router.get(
