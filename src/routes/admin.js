@@ -705,12 +705,13 @@ router.post(
 
 async function fetchActiveSessionsList(currentSid = null) {
   await ensureModule5AndFinanceSchema();
+  const now = new Date();
   const rows = await query(
     `SELECT * FROM user_sessions
      WHERE revoked_at IS NULL
-       AND (expires_at IS NULL OR expires_at > NOW())
+       AND (expires_at IS NULL OR expires_at > ?)
      ORDER BY (id = ?) DESC, last_seen_at DESC`,
-    [currentSid || ""]
+    [now, currentSid || ""]
   );
   return rows.map((r) => mapUserSession(r, currentSid));
 }
@@ -718,8 +719,8 @@ async function fetchActiveSessionsList(currentSid = null) {
 async function autoCheckOutIfNoActiveSessions(conn, targetSession) {
   const [remaining] = await conn.execute(
     `SELECT COUNT(*) AS cnt FROM user_sessions
-     WHERE user_db_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())`,
-    [targetSession.user_db_id]
+     WHERE user_db_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+    [targetSession.user_db_id, new Date()]
   );
   if (Number(remaining[0]?.cnt || 0) > 0) return 0;
 
@@ -772,20 +773,21 @@ router.post(
     const currentSid = req.user.sid || "";
 
     const revokedCount = await withTransaction(async (conn) => {
+      const now = new Date();
       const [targets] = await conn.execute(
         `SELECT * FROM user_sessions
          WHERE revoked_at IS NULL
-           AND (expires_at IS NULL OR expires_at > NOW())
+           AND (expires_at IS NULL OR expires_at > ?)
            AND id != ?`,
-        [currentSid]
+        [now, currentSid]
       );
       if (targets.length === 0) return 0;
 
       await conn.execute(
         `UPDATE user_sessions
-         SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ?
+         SET revoked_at = ?, revoked_by = ?
          WHERE revoked_at IS NULL AND id != ?`,
-        [req.user.userId || "admin", currentSid]
+        [now, req.user.userId || "admin", currentSid]
       );
 
       for (const target of targets) {
@@ -835,8 +837,8 @@ router.post(
       }
 
       await conn.execute(
-        "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
-        [req.user.userId || "admin", id]
+        "UPDATE user_sessions SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
+        [new Date(), req.user.userId || "admin", id]
       );
 
       const autoCheckedOut = await autoCheckOutIfNoActiveSessions(conn, sess);

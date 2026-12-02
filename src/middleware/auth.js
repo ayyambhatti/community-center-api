@@ -31,12 +31,13 @@ async function requireAuth(req, res, next) {
 
   if (payload.sid) {
     try {
+      const now = new Date();
       const sessionRows = await query(
         "SELECT id, revoked_at, expires_at FROM user_sessions WHERE id = ? LIMIT 1",
         [payload.sid]
       );
       const sess = sessionRows[0];
-      if (!sess || sess.revoked_at !== null || (sess.expires_at && new Date(sess.expires_at) <= new Date())) {
+      if (!sess || sess.revoked_at !== null || (sess.expires_at && new Date(sess.expires_at) <= now)) {
         return res.status(401).json({
           success: false,
           code: "SESSION_REVOKED",
@@ -44,10 +45,11 @@ async function requireAuth(req, res, next) {
         });
       }
 
-      // Throttled last_seen_at heartbeat update
+      // Throttled last_seen_at heartbeat update using JS UTC timestamp
+      const twentySecondsAgo = new Date(now.getTime() - 20000);
       await query(
-        "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ? AND last_seen_at < DATE_SUB(NOW(), INTERVAL 20 SECOND)",
-        [payload.sid]
+        "UPDATE user_sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
+        [now, payload.sid, twentySecondsAgo]
       ).catch(() => {});
     } catch {
       // Fall back gracefully only if user_sessions table is not yet initialized

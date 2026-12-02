@@ -172,8 +172,9 @@ router.post(
     const clientIp = extractClientIp(req);
     const numLoginLat = hasCoords ? Number(rawLat) : null;
     const numLoginLon = hasCoords ? Number(rawLon) : null;
+    const now = new Date();
     const expiresInDays = keepMeSignedIn ? 30 : 1;
-    const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000);
 
     await ensureModule5AndFinanceSchema();
     await withTransaction(async (conn) => {
@@ -182,8 +183,8 @@ router.post(
         `INSERT INTO user_sessions (
           id, user_db_id, user_id, name, role,
           device_id, device_label, ip_address, user_agent,
-          latitude, longitude, expires_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          latitude, longitude, last_seen_at, created_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           sessionId,
           user.id,
@@ -196,6 +197,8 @@ router.post(
           userAgent,
           numLoginLat,
           numLoginLon,
+          now,
+          now,
           expiresAt,
         ]
       );
@@ -275,8 +278,8 @@ router.post(
     await withTransaction(async (conn) => {
       if (req.user.sid) {
         await conn.execute(
-          "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
-          [req.user.userId || "self", req.user.sid]
+          "UPDATE user_sessions SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
+          [new Date(), req.user.userId || "self", req.user.sid]
         );
       }
       // Automatically punch out any open attendance check-in for this user when logging out
@@ -569,7 +572,7 @@ router.post(
 
     await query(
       `UPDATE user_sessions
-       SET last_seen_at = CURRENT_TIMESTAMP,
+       SET last_seen_at = ?,
            ip_address = COALESCE(?, ip_address),
            device_id = COALESCE(?, device_id),
            device_label = COALESCE(?, device_label),
@@ -577,6 +580,7 @@ router.post(
            longitude = COALESCE(?, longitude)
        WHERE id = ? AND revoked_at IS NULL`,
       [
+        new Date(),
         clientIp,
         deviceId,
         deviceLabel,

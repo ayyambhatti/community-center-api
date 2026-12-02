@@ -89,9 +89,9 @@ router.get(
         ? query(
             `SELECT * FROM user_sessions
              WHERE revoked_at IS NULL
-               AND (expires_at IS NULL OR expires_at > NOW())
+               AND (expires_at IS NULL OR expires_at > ?)
              ORDER BY (id = ?) DESC, last_seen_at DESC`,
-            [req.user?.sid || ""]
+            [new Date(), req.user?.sid || ""]
           )
         : Promise.resolve([]),
     ]);
