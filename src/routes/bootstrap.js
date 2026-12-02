@@ -6,6 +6,7 @@ const { getSystemSettings } = require("../utils/audit");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
 const {
   mapUser,
+  mapUserSession,
   mapRolePermission,
   mapSystemSettings,
   mapApplicant,
@@ -54,6 +55,7 @@ router.get(
       actionItemRows,
       permissionRows,
       usersRows,
+      sessionRows,
     ] = await Promise.all([
       getSystemSettings(),
       query("SELECT * FROM bookings ORDER BY date_iso ASC, created_at DESC"),
@@ -82,6 +84,15 @@ router.get(
       query("SELECT * FROM role_permissions ORDER BY role ASC, module ASC"),
       isAdmin
         ? query("SELECT id, user_id, name, role, last_login, active, approval_status, approved_by FROM users ORDER BY created_at ASC")
+        : Promise.resolve([]),
+      isAdmin
+        ? query(
+            `SELECT * FROM user_sessions
+             WHERE revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > NOW())
+             ORDER BY (id = ?) DESC, last_seen_at DESC`,
+            [req.user?.sid || ""]
+          )
         : Promise.resolve([]),
     ]);
 
@@ -122,6 +133,8 @@ router.get(
         actionItems: actionItemRows.map(mapActionItem),
         rolePermissions: permissionRows.map(mapRolePermission),
         users: usersRows.map(mapUser),
+        currentSessionId: req.user?.sid || null,
+        sessions: sessionRows.map((s) => mapUserSession(s, req.user?.sid || null)),
       },
     });
   })

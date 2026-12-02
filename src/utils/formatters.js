@@ -323,8 +323,31 @@ function mapActionItem(row) {
   };
 }
 
+function mapUserSession(row, currentSid = null) {
+  return {
+    id: row.id,
+    userDbId: row.user_db_id,
+    userId: row.user_id,
+    name: row.name,
+    role: row.role,
+    isCurrentSession: Boolean(currentSid && row.id === currentSid),
+    deviceId: row.device_id || null,
+    deviceLabel: row.device_label || null,
+    ipAddress: row.ip_address || null,
+    userAgent: row.user_agent || null,
+    latitude: row.latitude !== null && row.latitude !== undefined ? Number(row.latitude) : null,
+    longitude: row.longitude !== null && row.longitude !== undefined ? Number(row.longitude) : null,
+    lastSeenAt: row.last_seen_at instanceof Date ? row.last_seen_at.toISOString() : row.last_seen_at || null,
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at || null,
+    expiresAt: row.expires_at instanceof Date ? row.expires_at.toISOString() : row.expires_at || null,
+    revokedAt: row.revoked_at instanceof Date ? row.revoked_at.toISOString() : row.revoked_at || null,
+    revokedBy: row.revoked_by || null,
+  };
+}
+
 module.exports = {
   mapUser,
+  mapUserSession,
   mapRolePermission,
   mapSystemSettings,
   mapApplicant,

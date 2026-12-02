@@ -4,13 +4,20 @@ const { query, withTransaction } = require("../config/db");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
-const { mapApproval, mapNotification, mapRolePermission, mapSystemSettings, mapUser } = require("../utils/formatters");
+const {
+  mapApproval,
+  mapNotification,
+  mapRolePermission,
+  mapSystemSettings,
+  mapUser,
+  mapUserSession,
+} = require("../utils/formatters");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
 const { getVapidKeys, savePushSubscription, removePushSubscription } = require("../utils/push");
 
 const router = express.Router();
 router.use(
-  ["/notifications", "/action-items", "/approvals", "/users", "/settings", "/permissions", "/push"],
+  ["/notifications", "/action-items", "/approvals", "/users", "/sessions", "/settings", "/permissions", "/push"],
   requireAuth
 );
 
@@ -691,6 +698,171 @@ router.post(
     const { endpoint } = req.body || {};
     await removePushSubscription(endpoint);
     res.json({ success: true });
+  })
+);
+
+// --- Active Website Sessions (Admin Only, IG-style session monitor & remote sign-out) ---
+
+async function fetchActiveSessionsList(currentSid = null) {
+  await ensureModule5AndFinanceSchema();
+  const rows = await query(
+    `SELECT * FROM user_sessions
+     WHERE revoked_at IS NULL
+       AND (expires_at IS NULL OR expires_at > NOW())
+     ORDER BY (id = ?) DESC, last_seen_at DESC`,
+    [currentSid || ""]
+  );
+  return rows.map((r) => mapUserSession(r, currentSid));
+}
+
+async function autoCheckOutIfNoActiveSessions(conn, targetSession) {
+  const [remaining] = await conn.execute(
+    `SELECT COUNT(*) AS cnt FROM user_sessions
+     WHERE user_db_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())`,
+    [targetSession.user_db_id]
+  );
+  if (Number(remaining[0]?.cnt || 0) > 0) return 0;
+
+  const [openLogs] = await conn.execute(
+    `SELECT id FROM staff_attendance_logs
+     WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?) OR LOWER(name) = LOWER(?))
+       AND (check_out_time IS NULL OR check_out_time IN ('', '-', '—'))`,
+    [targetSession.user_db_id, targetSession.user_id || "", targetSession.name || ""]
+  );
+  if (openLogs.length === 0) return 0;
+
+  const checkOutTime = new Date().toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+  for (const row of openLogs) {
+    await conn.execute("UPDATE staff_attendance_logs SET check_out_time = ? WHERE id = ?", [
+      checkOutTime,
+      row.id,
+    ]);
+  }
+  await conn.execute("UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?", [
+    checkOutTime,
+    targetSession.name || targetSession.user_id,
+    targetSession.user_db_id,
+  ]);
+  return openLogs.length;
+}
+
+router.get(
+  "/sessions",
+  requireRole("Admin"),
+  asyncHandler(async (req, res) => {
+    const sessions = await fetchActiveSessionsList(req.user.sid || null);
+    res.json({
+      success: true,
+      currentSessionId: req.user.sid || null,
+      sessions,
+    });
+  })
+);
+
+router.post(
+  "/sessions/revoke-others",
+  requireRole("Admin"),
+  asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
+    const currentSid = req.user.sid || "";
+
+    const revokedCount = await withTransaction(async (conn) => {
+      const [targets] = await conn.execute(
+        `SELECT * FROM user_sessions
+         WHERE revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > NOW())
+           AND id != ?`,
+        [currentSid]
+      );
+      if (targets.length === 0) return 0;
+
+      await conn.execute(
+        `UPDATE user_sessions
+         SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ?
+         WHERE revoked_at IS NULL AND id != ?`,
+        [req.user.userId || "admin", currentSid]
+      );
+
+      for (const target of targets) {
+        await autoCheckOutIfNoActiveSessions(conn, target);
+      }
+
+      await recordActivity(conn, {
+        userLabel: req.user.name || "Admin",
+        module: "User",
+        action: "Signed out all other active sessions",
+        detail: `Admin ended ${targets.length} active session(s) across the website.`,
+        category: "Approvals",
+        href: "/users",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
+      });
+
+      return targets.length;
+    });
+
+    const sessions = await fetchActiveSessionsList(currentSid || null);
+    res.json({
+      success: true,
+      revokedCount,
+      sessions,
+      message: `Signed out ${revokedCount} other session(s).`,
+    });
+  })
+);
+
+router.post(
+  "/sessions/:id/revoke",
+  requireRole("Admin"),
+  asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
+    const { id } = req.params;
+    const currentSid = req.user.sid || null;
+
+    const target = await withTransaction(async (conn) => {
+      const [rows] = await conn.execute("SELECT * FROM user_sessions WHERE id = ? LIMIT 1", [id]);
+      const sess = rows[0];
+      if (!sess) {
+        const err = new Error("Session not found");
+        err.statusCode = 404;
+        throw err;
+      }
+
+      await conn.execute(
+        "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
+        [req.user.userId || "admin", id]
+      );
+
+      const autoCheckedOut = await autoCheckOutIfNoActiveSessions(conn, sess);
+
+      await recordActivity(conn, {
+        userLabel: req.user.name || "Admin",
+        module: "User",
+        action: `Signed out session (${sess.user_id})`,
+        detail: `Ended session for ${sess.name}${sess.device_label ? ` on ${sess.device_label}` : ""}${sess.ip_address ? ` (IP ${sess.ip_address})` : ""}${autoCheckedOut > 0 ? " · Auto-checked out attendance" : ""}.`,
+        category: "Approvals",
+        href: "/users",
+        forceAudience: "admin",
+        actorUserId: req.user.userId,
+        actorRole: req.user.role,
+      });
+
+      return sess;
+    });
+
+    const sessions = await fetchActiveSessionsList(currentSid);
+    res.json({
+      success: true,
+      revokedCurrent: Boolean(currentSid && target.id === currentSid),
+      sessions,
+      message: `Signed out ${target.name}'s session.`,
+    });
   })
 );
 

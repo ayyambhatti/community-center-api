@@ -14,26 +14,54 @@ function extractToken(req) {
 }
 
 /**
- * Verifies JWT signature and attaches req.user = { id, userId, name, role }.
+ * Verifies JWT signature + active DB session (`sid`) and attaches req.user.
  */
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const token = extractToken(req);
   if (!token) {
     return res.status(401).json({ success: false, message: "Authentication required" });
   }
 
+  let payload;
   try {
-    const payload = jwt.verify(token, env.jwt.secret);
-    req.user = {
-      id: payload.sub,
-      userId: payload.userId,
-      name: payload.name,
-      role: payload.role,
-    };
-    return next();
+    payload = jwt.verify(token, env.jwt.secret);
   } catch {
     return res.status(401).json({ success: false, message: "Invalid or expired session token" });
   }
+
+  if (payload.sid) {
+    try {
+      const sessionRows = await query(
+        "SELECT id, revoked_at, expires_at FROM user_sessions WHERE id = ? LIMIT 1",
+        [payload.sid]
+      );
+      const sess = sessionRows[0];
+      if (!sess || sess.revoked_at !== null || (sess.expires_at && new Date(sess.expires_at) <= new Date())) {
+        return res.status(401).json({
+          success: false,
+          code: "SESSION_REVOKED",
+          message: "Your session was signed out by Admin. Please sign in again.",
+        });
+      }
+
+      // Throttled last_seen_at heartbeat update
+      await query(
+        "UPDATE user_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ? AND last_seen_at < DATE_SUB(NOW(), INTERVAL 20 SECOND)",
+        [payload.sid]
+      ).catch(() => {});
+    } catch {
+      // Fall back gracefully only if user_sessions table is not yet initialized
+    }
+  }
+
+  req.user = {
+    id: payload.sub,
+    userId: payload.userId,
+    name: payload.name,
+    role: payload.role,
+    sid: payload.sid || null,
+  };
+  return next();
 }
 
 /**

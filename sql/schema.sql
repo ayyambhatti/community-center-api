@@ -328,4 +328,25 @@ CREATE TABLE IF NOT EXISTS action_items (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id VARCHAR(64) PRIMARY KEY,
+  user_db_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  role VARCHAR(32) NOT NULL,
+  device_id VARCHAR(80) NULL,
+  device_label VARCHAR(160) NULL,
+  ip_address VARCHAR(64) NULL,
+  user_agent VARCHAR(255) NULL,
+  latitude DECIMAL(10, 7) NULL,
+  longitude DECIMAL(10, 7) NULL,
+  last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NULL,
+  revoked_at DATETIME NULL,
+  revoked_by VARCHAR(64) NULL,
+  INDEX idx_sessions_user (user_db_id),
+  INDEX idx_sessions_active (revoked_at, last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

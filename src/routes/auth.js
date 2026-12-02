@@ -8,9 +8,21 @@ const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, formatTimeLabel, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapUser } = require("../utils/formatters");
 const { calculateDistanceMeters, isWithinGeofence } = require("../utils/geofence");
+const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
 
 const router = express.Router();
 const ALLOWED_SELF_REGISTER_ROLES = new Set(["Manager", "Accountant", "Staff"]);
+
+function extractClientIp(req) {
+  const rawForwarded =
+    req.body?.clientIp ||
+    req.headers["x-forwarded-for"] ||
+    req.headers["x-real-ip"] ||
+    req.ip ||
+    "";
+  const first = String(rawForwarded).split(",")[0].trim();
+  return first ? first.replace(/^::ffff:/, "").slice(0, 64) : null;
+}
 
 router.post(
   "/login",
@@ -144,13 +156,54 @@ router.post(
     }
 
     const lastLogin = formatTimeLabel();
+    const sessionId = generateId("sess");
+    const deviceId =
+      typeof req.body?.deviceId === "string" && req.body.deviceId.trim()
+        ? req.body.deviceId.trim().slice(0, 80)
+        : null;
+    const deviceLabel =
+      typeof req.body?.deviceLabel === "string" && req.body.deviceLabel.trim()
+        ? req.body.deviceLabel.trim().slice(0, 160)
+        : null;
+    const userAgent =
+      typeof req.body?.userAgent === "string" && req.body.userAgent.trim()
+        ? req.body.userAgent.trim().slice(0, 255)
+        : String(req.headers["user-agent"] || "").slice(0, 255) || null;
+    const clientIp = extractClientIp(req);
+    const numLoginLat = hasCoords ? Number(rawLat) : null;
+    const numLoginLon = hasCoords ? Number(rawLon) : null;
+    const expiresInDays = keepMeSignedIn ? 30 : 1;
+    const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
+
+    await ensureModule5AndFinanceSchema();
     await withTransaction(async (conn) => {
       await conn.execute("UPDATE users SET last_login = ? WHERE id = ?", [lastLogin, user.id]);
+      await conn.execute(
+        `INSERT INTO user_sessions (
+          id, user_db_id, user_id, name, role,
+          device_id, device_label, ip_address, user_agent,
+          latitude, longitude, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sessionId,
+          user.id,
+          user.user_id,
+          user.name,
+          user.role,
+          deviceId,
+          deviceLabel,
+          clientIp,
+          userAgent,
+          numLoginLat,
+          numLoginLon,
+          expiresAt,
+        ]
+      );
       await recordActivity(conn, {
         userLabel: `${user.name} (${user.role})`,
         module: "User",
         action: `Signed in (${user.user_id})`,
-        detail: `User "${user.user_id}" signed in at ${lastLogin}${loginDistanceLabel}.`,
+        detail: `User "${user.user_id}" signed in at ${lastLogin}${loginDistanceLabel}${deviceLabel ? ` · ${deviceLabel}` : ""}${clientIp ? ` · IP ${clientIp}` : ""}.`,
         category: "Approvals",
         alertTitle: user.role === "Admin" ? undefined : `Login Alert — ${user.name} (${user.role})`,
         alertDetail: `${user.user_id} signed in at ${lastLogin}${loginDistanceLabel}`,
@@ -167,6 +220,7 @@ router.post(
         userId: user.user_id,
         name: user.name,
         role: user.role,
+        sid: sessionId,
       },
       env.jwt.secret,
       {
@@ -177,6 +231,7 @@ router.post(
     return res.json({
       success: true,
       token,
+      sessionId,
       role: user.role.toLowerCase(),
       user: mapUser({ ...user, last_login: lastLogin }),
       message: "Login successful",
@@ -218,6 +273,12 @@ router.post(
       : "";
 
     await withTransaction(async (conn) => {
+      if (req.user.sid) {
+        await conn.execute(
+          "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
+          [req.user.userId || "self", req.user.sid]
+        );
+      }
       // Automatically punch out any open attendance check-in for this user when logging out
       const [openAttendance] = await conn.execute(
         `SELECT id, date_iso, name, staff_id FROM staff_attendance_logs
@@ -476,12 +537,56 @@ router.get(
     if (!user || !user.active || user.approval_status !== "Approved") {
       return res.status(401).json({ success: false, message: "Account not active or not approved" });
     }
-    return res.json({ success: true, user: mapUser(user) });
+    return res.json({ success: true, user: mapUser(user), sessionId: req.user.sid || null });
   })
 );
 
-router.post("/logout", (req, res) => {
-  res.json({ success: true, message: "Logged out" });
-});
+router.post(
+  "/ping-session",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (!req.user.sid) {
+      return res.json({ success: true, updated: false });
+    }
+    const clientIp = extractClientIp(req);
+    const deviceId =
+      typeof req.body?.deviceId === "string" && req.body.deviceId.trim()
+        ? req.body.deviceId.trim().slice(0, 80)
+        : null;
+    const deviceLabel =
+      typeof req.body?.deviceLabel === "string" && req.body.deviceLabel.trim()
+        ? req.body.deviceLabel.trim().slice(0, 160)
+        : null;
+    const rawLat = req.body?.latitude;
+    const rawLon = req.body?.longitude;
+    const hasCoords =
+      rawLat !== undefined &&
+      rawLat !== null &&
+      rawLon !== undefined &&
+      rawLon !== null &&
+      Number.isFinite(Number(rawLat)) &&
+      Number.isFinite(Number(rawLon));
+
+    await query(
+      `UPDATE user_sessions
+       SET last_seen_at = CURRENT_TIMESTAMP,
+           ip_address = COALESCE(?, ip_address),
+           device_id = COALESCE(?, device_id),
+           device_label = COALESCE(?, device_label),
+           latitude = COALESCE(?, latitude),
+           longitude = COALESCE(?, longitude)
+       WHERE id = ? AND revoked_at IS NULL`,
+      [
+        clientIp,
+        deviceId,
+        deviceLabel,
+        hasCoords ? Number(rawLat) : null,
+        hasCoords ? Number(rawLon) : null,
+        req.user.sid,
+      ]
+    );
+    return res.json({ success: true, updated: true });
+  })
+);
 
 module.exports = router;
