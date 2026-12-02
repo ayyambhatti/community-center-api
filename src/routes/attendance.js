@@ -65,13 +65,36 @@ router.post(
       needsOverrideApproval = true;
     }
 
-    const todayISO = dateISO || new Date().toISOString().slice(0, 10);
+    const todayISO =
+      dateISO ||
+      new Date().toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      });
     const timeLabel = new Date().toLocaleTimeString("en-IN", {
       timeZone: "Asia/Kolkata",
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
     });
+
+    // Prevent duplicate open check-in on the same day if user is already checked in
+    const existingOpen = await query(
+      `SELECT * FROM staff_attendance_logs
+       WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?))
+         AND date_iso = ?
+         AND check_out_time = '—'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [req.user.id, req.user.userId, todayISO]
+    );
+    if (existingOpen.length > 0) {
+      return res.status(200).json({
+        success: true,
+        alreadyCheckedIn: true,
+        pendingApproval: existingOpen[0].approval_status === "Pending",
+        log: mapStaffAttendanceLog(existingOpen[0]),
+      });
+    }
 
     const log = await withTransaction(async (conn) => {
       const id = generateId("attlog");

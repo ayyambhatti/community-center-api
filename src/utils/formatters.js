@@ -253,6 +253,7 @@ function mapStaffAttendanceLog(row) {
   return {
     id: row.id,
     staffId: row.staff_id,
+    userId: row.user_id || undefined,
     dateISO: row.date_iso,
     name: row.name,
     roleTitle: row.role_title,

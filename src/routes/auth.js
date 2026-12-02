@@ -189,6 +189,12 @@ router.post(
   requireAuth,
   asyncHandler(async (req, res) => {
     const logoutTime = formatTimeLabel();
+    const attendanceCheckOutTime = new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
     const userLabel = `${req.user.name || req.user.userId} (${req.user.role || "Staff"})`;
     const isAdmin = String(req.user.role || "").toLowerCase() === "admin";
     const isGeofenceTimeout = req.body?.reason === "geofence_timeout";
@@ -212,6 +218,34 @@ router.post(
       : "";
 
     await withTransaction(async (conn) => {
+      // Automatically punch out any open attendance check-in for this user when logging out
+      const [openAttendance] = await conn.execute(
+        `SELECT id, date_iso, name, staff_id FROM staff_attendance_logs
+         WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?) OR LOWER(name) = LOWER(?))
+           AND (check_out_time IS NULL OR check_out_time IN ('', '-', '—'))`,
+        [req.user.id, req.user.userId || "", req.user.name || ""]
+      );
+
+      let autoCheckedOutCount = 0;
+      if (openAttendance.length > 0) {
+        for (const attRow of openAttendance) {
+          await conn.execute(
+            "UPDATE staff_attendance_logs SET check_out_time = ? WHERE id = ?",
+            [attendanceCheckOutTime, attRow.id]
+          );
+          autoCheckedOutCount++;
+        }
+        await conn.execute(
+          "UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?",
+          [attendanceCheckOutTime, req.user.name || req.user.userId, req.user.id]
+        );
+      }
+
+      const autoCheckoutNote =
+        autoCheckedOutCount > 0
+          ? ` · Auto-checked out attendance at ${attendanceCheckOutTime}`
+          : "";
+
       await recordActivity(conn, {
         userLabel,
         module: "User",
@@ -223,8 +257,8 @@ router.post(
               distanceMeters !== null
                 ? ` (${distanceMeters}m away${radiusMeters !== null ? `, limit ${radiusMeters}m` : ""})`
                 : " (GPS unavailable/denied)"
-            }${logoutGpsText}.`
-          : `User "${req.user.userId}" signed out at ${logoutTime}.`,
+            }${logoutGpsText}${autoCheckoutNote}.`
+          : `User "${req.user.userId}" signed out at ${logoutTime}${autoCheckoutNote}.`,
         category: isGeofenceTimeout ? "Attendance" : "Approvals",
         alertTitle: isAdmin
           ? undefined
@@ -232,8 +266,8 @@ router.post(
             ? `Auto-Logout (Out of Premises) — ${userLabel}`
             : `Logout Alert — ${userLabel}`,
         alertDetail: isGeofenceTimeout
-          ? `Out of premises > 15 min${distanceMeters !== null ? ` · ${distanceMeters}m away` : ""}${logoutGpsText} · ${logoutTime}`
-          : `${req.user.userId} signed out at ${logoutTime}`,
+          ? `Out of premises > 15 min${distanceMeters !== null ? ` · ${distanceMeters}m away` : ""}${logoutGpsText}${autoCheckoutNote} · ${logoutTime}`
+          : `${req.user.userId} signed out at ${logoutTime}${autoCheckoutNote}`,
         href: "/audit-logs",
         forceAudience: "admin",
         actorUserId: req.user.userId,
