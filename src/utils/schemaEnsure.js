@@ -199,6 +199,131 @@ async function runSchemaMigrations() {
   // 7. Widen bookings event_title / event_type columns so manual occasion details under Others fit cleanly
   await query("ALTER TABLE bookings MODIFY COLUMN event_title VARCHAR(255) NOT NULL");
   await query("ALTER TABLE bookings MODIFY COLUMN event_type VARCHAR(160) NOT NULL");
+
+  // 8. Ensure all 19 modules x 4 roles exist in role_permissions (preserving any admin-customized toggles)
+  const allModules = [
+    "Dashboard",
+    "Search",
+    "Notifications",
+    "Bookings",
+    "Calendar",
+    "Customers",
+    "Payments",
+    "Expenses",
+    "Deposit Refunds",
+    "Invoices & Receipts",
+    "Maintenance",
+    "Inspections",
+    "Attendance",
+    "Analytics",
+    "Reports",
+    "Approvals",
+    "Users",
+    "Settings",
+    "Audit Logs",
+  ];
+  const roleDefaults = {
+    Admin: (mod) => [1, mod !== "Audit Logs" ? 1 : 0, mod !== "Audit Logs" ? 1 : 0, 1],
+    Manager: (mod) => {
+      const view = [
+        "Dashboard",
+        "Search",
+        "Notifications",
+        "Bookings",
+        "Calendar",
+        "Customers",
+        "Payments",
+        "Expenses",
+        "Deposit Refunds",
+        "Invoices & Receipts",
+        "Maintenance",
+        "Inspections",
+        "Attendance",
+        "Analytics",
+        "Reports",
+      ].includes(mod)
+        ? 1
+        : 0;
+      const create = [
+        "Bookings",
+        "Calendar",
+        "Customers",
+        "Payments",
+        "Expenses",
+        "Deposit Refunds",
+        "Invoices & Receipts",
+        "Maintenance",
+        "Inspections",
+        "Attendance",
+      ].includes(mod)
+        ? 1
+        : 0;
+      const edit = [
+        "Bookings",
+        "Calendar",
+        "Customers",
+        "Deposit Refunds",
+        "Maintenance",
+        "Inspections",
+      ].includes(mod)
+        ? 1
+        : 0;
+      return [view, create, edit, 0];
+    },
+    Accountant: (mod) => {
+      const view = [
+        "Dashboard",
+        "Search",
+        "Notifications",
+        "Bookings",
+        "Customers",
+        "Payments",
+        "Expenses",
+        "Deposit Refunds",
+        "Invoices & Receipts",
+        "Analytics",
+        "Reports",
+      ].includes(mod)
+        ? 1
+        : 0;
+      const create = ["Payments", "Expenses", "Deposit Refunds", "Invoices & Receipts"].includes(mod)
+        ? 1
+        : 0;
+      const edit = mod === "Deposit Refunds" ? 1 : 0;
+      return [view, create, edit, 0];
+    },
+    Staff: (mod) => {
+      const view = [
+        "Dashboard",
+        "Search",
+        "Notifications",
+        "Bookings",
+        "Calendar",
+        "Maintenance",
+        "Inspections",
+        "Attendance",
+      ].includes(mod)
+        ? 1
+        : 0;
+      const create = ["Maintenance", "Inspections", "Attendance"].includes(mod) ? 1 : 0;
+      const edit = ["Maintenance", "Inspections"].includes(mod) ? 1 : 0;
+      return [view, create, edit, 0];
+    },
+  };
+  const roleShort = { Admin: "admin", Manager: "mgr", Accountant: "acc", Staff: "stf" };
+
+  for (const [roleName, getFlags] of Object.entries(roleDefaults)) {
+    for (const mod of allModules) {
+      const id = `rp-${roleShort[roleName]}-${mod.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+      const [v, c, e, a] = getFlags(mod);
+      await query(
+        `INSERT INTO role_permissions (id, role, module, can_view, can_create, can_edit, can_approve)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id = id`,
+        [id, roleName, mod, v, c, e, a]
+      );
+    }
+  }
 }
 
 function ensureModule5AndFinanceSchema() {

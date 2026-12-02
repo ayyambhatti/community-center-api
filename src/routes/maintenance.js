@@ -1,6 +1,6 @@
 const express = require("express");
 const { query, withTransaction } = require("../config/db");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, requirePermission } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
 const {
@@ -101,6 +101,7 @@ router.get(
 
 router.post(
   "/tickets",
+  requirePermission("Maintenance", "canCreate"),
   asyncHandler(async (req, res) => {
     const body = req.body || {};
     const {
@@ -262,6 +263,7 @@ router.post(
 
 router.patch(
   "/tickets/:id",
+  requirePermission("Maintenance", "canEdit"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { id } = req.params;
@@ -387,6 +389,7 @@ router.get(
 
 router.patch(
   "/hall-checks/:id",
+  requirePermission("Inspections", "canEdit"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { id } = req.params;
@@ -483,6 +486,7 @@ router.get(
 
 router.patch(
   "/inspections/:bookingReceiptNo/checklist/:itemId",
+  requirePermission("Inspections", "canEdit"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { bookingReceiptNo, itemId } = req.params;
@@ -557,6 +561,7 @@ router.get(
 
 router.post(
   "/inspections/:bookingReceiptNo/photos",
+  requirePermission("Inspections", "canCreate"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { bookingReceiptNo } = req.params;
@@ -615,6 +620,7 @@ router.post(
 
 router.delete(
   "/inspections/photos/:photoId",
+  requirePermission("Inspections", "canEdit"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { photoId } = req.params;
@@ -650,6 +656,7 @@ router.get(
 
 router.patch(
   "/inspections/:bookingReceiptNo/meter",
+  requirePermission("Inspections", "canEdit"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const { bookingReceiptNo } = req.params;
@@ -803,6 +810,7 @@ router.patch(
 
 router.post(
   "/hall-checks/save-to-refund",
+  requirePermission("Deposit Refunds", "canCreate"),
   asyncHandler(async (req, res) => {
     await ensureModule5AndFinanceSchema();
     const {

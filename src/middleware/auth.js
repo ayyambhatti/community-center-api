@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const env = require("../config/env");
+const { query } = require("../config/db");
 
 /**
  * Extracts Bearer token from Authorization header.
@@ -52,8 +53,48 @@ function requireRole(...allowedRoles) {
   };
 }
 
+/**
+ * Dynamic Roles & Permissions Matrix check backed by the `role_permissions` table.
+ * Admin always bypasses; non-Admin roles require the requested column to be truthy.
+ */
+const PERMISSION_COL_MAP = {
+  canView: "can_view",
+  canCreate: "can_create",
+  canEdit: "can_edit",
+  canApprove: "can_approve",
+};
+
+function requirePermission(moduleName, action = "canView") {
+  const column = PERMISSION_COL_MAP[action] || "can_view";
+  const actionLabel = action.replace(/^can/, "").toLowerCase();
+
+  return async (req, res, next) => {
+    const role = (req.user?.role || "").trim();
+    if (role.toLowerCase() === "admin") {
+      return next();
+    }
+
+    try {
+      const rows = await query(
+        `SELECT ${column} AS allowed FROM role_permissions WHERE LOWER(role) = LOWER(?) AND module = ? LIMIT 1`,
+        [role, moduleName]
+      );
+      if (rows.length > 0 && Boolean(rows[0].allowed)) {
+        return next();
+      }
+      return res.status(403).json({
+        success: false,
+        message: `Permission denied: your role (${role || "Staff"}) cannot ${actionLabel} ${moduleName}.`,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
 module.exports = {
   requireAuth,
   requireRole,
+  requirePermission,
 };
 

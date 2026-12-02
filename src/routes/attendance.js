@@ -1,6 +1,6 @@
 const express = require("express");
 const { query, withTransaction } = require("../config/db");
-const { requireAuth } = require("../middleware/auth");
+const { requireAuth, requirePermission } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { calculateDistanceMeters, isWithinGeofence } = require("../utils/geofence");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
@@ -19,6 +19,7 @@ router.get(
 
 router.post(
   "/check-in",
+  requirePermission("Attendance", "canCreate"),
   asyncHandler(async (req, res) => {
     const { latitude, longitude, dateISO, overrideReason } = req.body || {};
     const settings = await getSystemSettings();
@@ -189,6 +190,7 @@ router.post(
 
 router.post(
   "/check-out",
+  requirePermission("Attendance", "canCreate"),
   asyncHandler(async (req, res) => {
     const { logId } = req.body || {};
     const timeLabel = new Date().toLocaleTimeString("en-IN", {
