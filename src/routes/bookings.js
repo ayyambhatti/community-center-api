@@ -36,6 +36,7 @@ router.get(
 router.get(
   "/bookings/:id",
   asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
     const { id } = req.params;
     const rows = await query(
       "SELECT * FROM bookings WHERE id = ? OR receipt_no = ? LIMIT 1",
@@ -45,6 +46,37 @@ router.get(
       return res.status(404).json({ success: false, message: "Booking not found" });
     }
     res.json({ success: true, booking: mapBooking(rows[0]) });
+  })
+);
+
+router.get(
+  "/bookings/:id/slip",
+  asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
+    const { id } = req.params;
+    const rows = await query(
+      `SELECT booking_id, receipt_no, file_name, size_kb, data_url, uploaded_by, updated_at
+       FROM booking_slips
+       WHERE booking_id = ? OR receipt_no = ?
+       LIMIT 1`,
+      [id, id]
+    );
+    if (!rows.length) {
+      return res.json({ success: true, slip: null });
+    }
+    const row = rows[0];
+    res.json({
+      success: true,
+      slip: {
+        bookingId: row.booking_id,
+        receiptNo: row.receipt_no,
+        name: row.file_name,
+        sizeKb: Number(row.size_kb || 0),
+        dataUrl: row.data_url,
+        uploadedBy: row.uploaded_by || undefined,
+        updatedAt: row.updated_at || undefined,
+      },
+    });
   })
 );
 
@@ -79,6 +111,22 @@ router.post(
       return res.status(400).json({
         success: false,
         message: "Event title, applicant name, date, and timing are required.",
+      });
+    }
+
+    const slipDataUrl = typeof body.slipPhoto?.dataUrl === "string" ? body.slipPhoto.dataUrl.trim() : "";
+    const slipFileName = String(body.slipPhoto?.name || "booking-slip.jpg").trim().slice(0, 200);
+    const slipSizeKb = Math.max(0, Math.round(Number(body.slipPhoto?.sizeKb || 0)));
+    if (!slipDataUrl || !slipDataUrl.startsWith("data:image/")) {
+      return res.status(400).json({
+        success: false,
+        message: "Photo of the physical Booking Slip form is required.",
+      });
+    }
+    if (slipDataUrl.length > 4_000_000) {
+      return res.status(400).json({
+        success: false,
+        message: "Booking Slip photo is too large. Please upload a smaller image.",
       });
     }
 
@@ -161,8 +209,9 @@ router.post(
           hall, is_ac, date_iso, end_date_iso, date_label, timing, guests,
           rent, deposit, paid, status, is_free_use, notes, payment_mode,
           created_at_label, created_by, deposit_status,
-          electricity_rate_per_unit, electricity_waived
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          electricity_rate_per_unit, electricity_waived,
+          has_booking_slip, booking_slip_name, booking_slip_size_kb
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [
           bookingId,
           nextReceiptNo,
@@ -190,7 +239,15 @@ router.post(
           depositStatus,
           electricityRatePerUnit,
           electricityWaived,
+          slipFileName,
+          slipSizeKb,
         ]
+      );
+
+      await conn.execute(
+        `INSERT INTO booking_slips (booking_id, receipt_no, file_name, size_kb, data_url, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [bookingId, nextReceiptNo, slipFileName, slipSizeKb, slipDataUrl, req.user.name || req.user.userId]
       );
 
       if (Number(paid) > 0) {
@@ -258,6 +315,7 @@ router.patch(
   "/bookings/:id",
   requirePermission("Bookings", "canEdit"),
   asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
     const { id } = req.params;
     const patch = req.body || {};
     const isAdminActor = (req.user?.role || "").toLowerCase() === "admin";
@@ -341,12 +399,38 @@ router.patch(
       const nextNotes = patch.notes ?? current.notes;
       const nextTiming = patch.timing ?? current.timing;
 
+      const patchSlipUrl =
+        typeof patch.slipPhoto?.dataUrl === "string" ? patch.slipPhoto.dataUrl.trim() : "";
+      const hasNewSlip = patchSlipUrl.startsWith("data:image/");
+      const isFormEdit =
+        patch.eventTitle !== undefined ||
+        patch.hall !== undefined ||
+        patch.dateISO !== undefined ||
+        patch.slipPhoto !== undefined;
+      if (isFormEdit && nextStatus !== "Cancelled" && !current.has_booking_slip && !hasNewSlip) {
+        const err = new Error("Photo of the physical Booking Slip form is mandatory.");
+        err.statusCode = 400;
+        throw err;
+      }
+      if (hasNewSlip && patchSlipUrl.length > 4_000_000) {
+        const err = new Error("Booking Slip photo is too large. Please upload a smaller image.");
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextSlipName = hasNewSlip
+        ? String(patch.slipPhoto?.name || "booking-slip.jpg").trim().slice(0, 200)
+        : current.booking_slip_name;
+      const nextSlipSize = hasNewSlip
+        ? Math.max(0, Math.round(Number(patch.slipPhoto?.sizeKb || 0)))
+        : current.booking_slip_size_kb;
+
       await conn.execute(
         `UPDATE bookings
          SET event_title = ?, event_type = ?, applicant_name = ?, phone = ?,
              hall = ?, is_ac = ?, date_iso = ?, end_date_iso = ?, date_label = ?,
              timing = ?, guests = ?, rent = ?, deposit = ?, paid = ?,
-             is_free_use = ?, payment_mode = ?, status = ?, cancellation_reason = ?, notes = ?
+             is_free_use = ?, payment_mode = ?, status = ?, cancellation_reason = ?, notes = ?,
+             has_booking_slip = ?, booking_slip_name = ?, booking_slip_size_kb = ?
          WHERE id = ?`,
         [
           patch.eventTitle !== undefined ? String(patch.eventTitle).trim().slice(0, 255) : current.event_title,
@@ -368,9 +452,32 @@ router.patch(
           nextStatus,
           nextReason || null,
           nextNotes || null,
+          hasNewSlip ? 1 : current.has_booking_slip,
+          nextSlipName || null,
+          nextSlipSize ?? null,
           current.id,
         ]
       );
+
+      if (hasNewSlip) {
+        await conn.execute(
+          `INSERT INTO booking_slips (booking_id, receipt_no, file_name, size_kb, data_url, uploaded_by)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             file_name = VALUES(file_name),
+             size_kb = VALUES(size_kb),
+             data_url = VALUES(data_url),
+             uploaded_by = VALUES(uploaded_by)`,
+          [
+            current.id,
+            current.receipt_no,
+            nextSlipName,
+            nextSlipSize || 0,
+            patchSlipUrl,
+            req.user.name || req.user.userId,
+          ]
+        );
+      }
 
       if (isAdminActor && nextStatus === "Confirmed") {
         await conn.execute(
@@ -458,6 +565,7 @@ router.patch(
   "/applicants/:id",
   requirePermission("Customers", "canEdit"),
   asyncHandler(async (req, res) => {
+    await ensureModule5AndFinanceSchema();
     const { id } = req.params;
     const body = req.body || {};
     const isAdminActor = (req.user?.role || "").toLowerCase() === "admin";

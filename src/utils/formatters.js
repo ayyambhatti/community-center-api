@@ -118,6 +118,12 @@ function mapBooking(row) {
         : undefined,
     meterClosingAt: row.meter_closing_at || undefined,
     meterClosingBy: row.meter_closing_by || undefined,
+    hasBookingSlip: Boolean(row.has_booking_slip),
+    bookingSlipName: row.booking_slip_name || undefined,
+    bookingSlipSizeKb:
+      row.booking_slip_size_kb !== null && row.booking_slip_size_kb !== undefined
+        ? Number(row.booking_slip_size_kb)
+        : undefined,
   };
 }
 

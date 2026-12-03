@@ -348,6 +348,24 @@ async function runSchemaMigrations() {
       INDEX idx_sessions_active (revoked_at, last_seen_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // 10. Ensure physical Booking Slip attachment columns & storage table
+  await ensureColumn("bookings", "has_booking_slip", "TINYINT(1) NOT NULL DEFAULT 0");
+  await ensureColumn("bookings", "booking_slip_name", "VARCHAR(200) NULL");
+  await ensureColumn("bookings", "booking_slip_size_kb", "INT NULL");
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS booking_slips (
+      booking_id VARCHAR(64) PRIMARY KEY,
+      receipt_no VARCHAR(32) NOT NULL,
+      file_name VARCHAR(200) NOT NULL,
+      size_kb INT NOT NULL DEFAULT 0,
+      data_url LONGTEXT NOT NULL,
+      uploaded_by VARCHAR(100) NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_booking_slips_receipt (receipt_no)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 }
 
 function ensureModule5AndFinanceSchema() {

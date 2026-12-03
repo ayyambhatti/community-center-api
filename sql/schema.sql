@@ -109,6 +109,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   meter_closing_unit DECIMAL(12, 2) NULL,
   meter_closing_at DATETIME NULL,
   meter_closing_by VARCHAR(100) NULL,
+  has_booking_slip TINYINT(1) NOT NULL DEFAULT 0,
+  booking_slip_name VARCHAR(200) NULL,
+  booking_slip_size_kb INT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_bookings_date (date_iso, end_date_iso),
@@ -347,6 +350,17 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   revoked_by VARCHAR(64) NULL,
   INDEX idx_sessions_user (user_db_id),
   INDEX idx_sessions_active (revoked_at, last_seen_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS booking_slips (
+  booking_id VARCHAR(64) PRIMARY KEY,
+  receipt_no VARCHAR(32) NOT NULL,
+  file_name VARCHAR(200) NOT NULL,
+  size_kb INT NOT NULL DEFAULT 0,
+  data_url LONGTEXT NOT NULL,
+  uploaded_by VARCHAR(100) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_booking_slips_receipt (receipt_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;
