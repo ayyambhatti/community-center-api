@@ -20,6 +20,7 @@ const {
 } = require("../utils/formatters");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
 const { getVapidKeys, savePushSubscription, removePushSubscription } = require("../utils/push");
+const { findHallBookingConflict } = require("../utils/bookingConflicts");
 
 const router = express.Router();
 router.use(
@@ -177,6 +178,28 @@ router.patch(
 
       // Cascade Admin approval decision to target record
       if (current.type === "Booking" || current.type === "Free Hall Use") {
+        if (status === "Approved") {
+          const [targetRows] = await conn.execute(
+            "SELECT id, hall, date_iso, end_date_iso FROM bookings WHERE receipt_no = ? LIMIT 1",
+            [current.reference_no]
+          );
+          const targetBooking = targetRows[0];
+          if (targetBooking) {
+            const conflict = await findHallBookingConflict(conn, {
+              hall: targetBooking.hall,
+              dateISO: targetBooking.date_iso,
+              endDateISO: targetBooking.end_date_iso,
+              excludeBookingId: targetBooking.id,
+            });
+            if (conflict) {
+              const err = new Error(
+                `Cannot approve: Hall "${targetBooking.hall}" is already booked for this date (Receipt #${conflict.receipt_no}).`
+              );
+              err.statusCode = 409;
+              throw err;
+            }
+          }
+        }
         const nextBookingStatus = status === "Approved" ? "Confirmed" : "Cancelled";
         await conn.execute(
           "UPDATE bookings SET status = ?, cancellation_reason = CASE WHEN ? = 'Rejected' THEN 'Rejected by Admin' ELSE cancellation_reason END WHERE receipt_no = ?",

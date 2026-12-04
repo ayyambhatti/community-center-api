@@ -5,25 +5,10 @@ const { asyncHandler } = require("../middleware/errorHandler");
 const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
 const { mapApplicant, mapBooking } = require("../utils/formatters");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
+const { findHallBookingConflict } = require("../utils/bookingConflicts");
 
 const router = express.Router();
 router.use(["/bookings", "/applicants"], requireAuth);
-
-function hallsConflict(hallA, hallB) {
-  const a = (hallA || "").toLowerCase();
-  const b = (hallB || "").toLowerCase();
-  if (a === b) return true;
-  return (
-    (a.includes("ground") && b.includes("ground")) ||
-    (a.includes("first floor") && b.includes("first floor"))
-  );
-}
-
-function datesOverlap(startA, endA, startB, endB) {
-  const finalEndA = endA || startA;
-  const finalEndB = endB || startB;
-  return startA <= finalEndB && startB <= finalEndA;
-}
 
 router.get(
   "/bookings",
@@ -150,15 +135,11 @@ router.post(
 
     const created = await withTransaction(async (conn) => {
       const settings = await getSystemSettings(conn);
-      const [existing] = await conn.execute(
-        "SELECT id, receipt_no, hall, date_iso, end_date_iso, status FROM bookings WHERE status <> 'Cancelled'"
-      );
-
-      const conflict = existing.find(
-        (b) =>
-          datesOverlap(dateISO, endDateISO, b.date_iso, b.end_date_iso) &&
-          hallsConflict(hall, b.hall)
-      );
+      const conflict = await findHallBookingConflict(conn, {
+        hall,
+        dateISO,
+        endDateISO,
+      });
       if (conflict) {
         const err = new Error(
           `Hall "${hall}" is already booked for this date (Receipt #${conflict.receipt_no}).`
@@ -376,15 +357,12 @@ router.patch(
       const nextStatus = patch.status ?? current.status;
 
       if (nextStatus !== "Cancelled") {
-        const [existing] = await conn.execute(
-          "SELECT id, receipt_no, hall, date_iso, end_date_iso FROM bookings WHERE id <> ? AND status <> 'Cancelled'",
-          [current.id]
-        );
-        const conflict = existing.find(
-          (b) =>
-            datesOverlap(nextDateISO, nextEndDateISO, b.date_iso, b.end_date_iso) &&
-            hallsConflict(nextHall, b.hall)
-        );
+        const conflict = await findHallBookingConflict(conn, {
+          hall: nextHall,
+          dateISO: nextDateISO,
+          endDateISO: nextEndDateISO,
+          excludeBookingId: current.id,
+        });
         if (conflict) {
           const err = new Error(
             `Hall "${nextHall}" is already booked for this date (Receipt #${conflict.receipt_no}).`
