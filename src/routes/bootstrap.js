@@ -68,7 +68,7 @@ router.get(
       query("SELECT * FROM maintenance_quotations"),
       query("SELECT * FROM hall_check_items ORDER BY id ASC"),
       query("SELECT * FROM staff_attendance ORDER BY name ASC"),
-      query("SELECT * FROM staff_attendance_logs ORDER BY created_at DESC LIMIT 200"),
+      query("SELECT * FROM staff_attendance_logs ORDER BY created_at DESC, id DESC LIMIT 500"),
       query("SELECT * FROM approvals ORDER BY created_at DESC"),
       isAdmin
         ? query(

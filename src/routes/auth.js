@@ -5,7 +5,14 @@ const { query, withTransaction } = require("../config/db");
 const env = require("../config/env");
 const { requireAuth } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
-const { generateId, formatTimeLabel, getSystemSettings, recordActivity } = require("../utils/audit");
+const {
+  generateId,
+  formatTimeLabel,
+  getIstDateISO,
+  getIstTimeLabel,
+  getSystemSettings,
+  recordActivity,
+} = require("../utils/audit");
 const { mapUser } = require("../utils/formatters");
 const { calculateDistanceMeters, isWithinGeofence } = require("../utils/geofence");
 const { ensureModule5AndFinanceSchema } = require("../utils/schemaEnsure");
@@ -247,12 +254,8 @@ router.post(
   requireAuth,
   asyncHandler(async (req, res) => {
     const logoutTime = formatTimeLabel();
-    const attendanceCheckOutTime = new Date().toLocaleTimeString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
+    const todayISO = getIstDateISO();
+    const attendanceCheckOutTime = getIstTimeLabel();
     const userLabel = `${req.user.name || req.user.userId} (${req.user.role || "Staff"})`;
     const isAdmin = String(req.user.role || "").toLowerCase() === "admin";
     const isGeofenceTimeout = req.body?.reason === "geofence_timeout";
@@ -291,18 +294,24 @@ router.post(
       );
 
       let autoCheckedOutCount = 0;
+      let checkedOutToday = false;
       if (openAttendance.length > 0) {
         for (const attRow of openAttendance) {
+          const isToday = attRow.date_iso === todayISO;
+          const outLabel = isToday ? attendanceCheckOutTime : "Auto-closed";
           await conn.execute(
             "UPDATE staff_attendance_logs SET check_out_time = ? WHERE id = ?",
-            [attendanceCheckOutTime, attRow.id]
+            [outLabel, attRow.id]
           );
+          if (isToday) checkedOutToday = true;
           autoCheckedOutCount++;
         }
-        await conn.execute(
-          "UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?",
-          [attendanceCheckOutTime, req.user.name || req.user.userId, req.user.id]
-        );
+        if (checkedOutToday) {
+          await conn.execute(
+            "UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?",
+            [attendanceCheckOutTime, req.user.name || req.user.userId, req.user.id]
+          );
+        }
       }
 
       const autoCheckoutNote =

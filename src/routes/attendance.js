@@ -3,7 +3,13 @@ const { query, withTransaction } = require("../config/db");
 const { requireAuth, requirePermission } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
 const { calculateDistanceMeters, isWithinGeofence } = require("../utils/geofence");
-const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
+const {
+  generateId,
+  getIstDateISO,
+  getIstTimeLabel,
+  getSystemSettings,
+  recordActivity,
+} = require("../utils/audit");
 const { mapStaffAttendanceLog } = require("../utils/formatters");
 
 const router = express.Router();
@@ -12,7 +18,9 @@ router.use(requireAuth);
 router.get(
   "/logs",
   asyncHandler(async (req, res) => {
-    const rows = await query("SELECT * FROM staff_attendance_logs ORDER BY created_at DESC LIMIT 200");
+    const rows = await query(
+      "SELECT * FROM staff_attendance_logs ORDER BY created_at DESC, id DESC LIMIT 500"
+    );
     res.json({ success: true, logs: rows.map(mapStaffAttendanceLog) });
   })
 );
@@ -66,17 +74,8 @@ router.post(
       needsOverrideApproval = true;
     }
 
-    const todayISO =
-      dateISO ||
-      new Date().toLocaleDateString("en-CA", {
-        timeZone: "Asia/Kolkata",
-      });
-    const timeLabel = new Date().toLocaleTimeString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
+    const todayISO = dateISO || getIstDateISO();
+    const timeLabel = getIstTimeLabel();
 
     // Prevent duplicate open check-in on the same day if user is already checked in
     const existingOpen = await query(
@@ -98,6 +97,19 @@ router.post(
     }
 
     const log = await withTransaction(async (conn) => {
+      // Check if this staff member already has a punch earlier today so we preserve their
+      // first check-in time on the daily register and only increment present_days once per day.
+      const [priorTodayRows] = await conn.execute(
+        `SELECT check_in_time FROM staff_attendance_logs
+         WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?) OR LOWER(name) = LOWER(?))
+           AND date_iso = ?
+         ORDER BY created_at ASC, id ASC
+         LIMIT 1`,
+        [req.user.id, req.user.userId, req.user.name, todayISO]
+      );
+      const firstCheckInTimeToday = priorTodayRows[0]?.check_in_time || timeLabel;
+      const alreadyCheckedInToday = priorTodayRows.length > 0;
+
       const id = generateId("attlog");
       await conn.execute(
         `INSERT INTO staff_attendance_logs (
@@ -122,7 +134,7 @@ router.post(
         ]
       );
 
-      // Update live staff_attendance register for today
+      // Update live staff_attendance register for today (keeping today's earliest check-in)
       const [existingStaff] = await conn.execute(
         "SELECT id FROM staff_attendance WHERE name = ? OR id = ? LIMIT 1",
         [req.user.name, req.user.id]
@@ -130,15 +142,16 @@ router.post(
       if (existingStaff.length > 0) {
         await conn.execute(
           `UPDATE staff_attendance
-           SET check_in_time = ?, check_out_time = '—', geo_verified = ?, status = 'Present', present_days = present_days + 1
+           SET check_in_time = ?, check_out_time = '—', geo_verified = ?, status = 'Present',
+               present_days = present_days + ?
            WHERE id = ?`,
-          [timeLabel, withinFence ? 1 : 0, existingStaff[0].id]
+          [firstCheckInTimeToday, withinFence ? 1 : 0, alreadyCheckedInToday ? 0 : 1, existingStaff[0].id]
         );
       } else {
         await conn.execute(
           `INSERT INTO staff_attendance (id, name, role_title, check_in_time, check_out_time, geo_verified, status, present_days)
            VALUES (?, ?, ?, ?, '—', ?, 'Present', 1)`,
-          [req.user.id, req.user.name, req.user.role, timeLabel, withinFence ? 1 : 0]
+          [req.user.id, req.user.name, req.user.role, firstCheckInTimeToday, withinFence ? 1 : 0]
         );
       }
 
@@ -193,12 +206,8 @@ router.post(
   requirePermission("Attendance", "canCreate"),
   asyncHandler(async (req, res) => {
     const { logId } = req.body || {};
-    const timeLabel = new Date().toLocaleTimeString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
+    const todayISO = getIstDateISO();
+    const timeLabel = getIstTimeLabel();
 
     const updated = await withTransaction(async (conn) => {
       let targetRow = null;
@@ -207,8 +216,8 @@ router.post(
         targetRow = rows[0];
       } else {
         const [rows] = await conn.execute(
-          "SELECT * FROM staff_attendance_logs WHERE staff_id = ? AND check_out_time = '—' ORDER BY created_at DESC LIMIT 1",
-          [req.user.id]
+          "SELECT * FROM staff_attendance_logs WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?)) AND date_iso = ? AND check_out_time = '—' ORDER BY created_at DESC, id DESC LIMIT 1",
+          [req.user.id, req.user.userId || "", todayISO]
         );
         targetRow = rows[0];
       }
@@ -224,10 +233,12 @@ router.post(
         targetRow.id,
       ]);
 
-      await conn.execute(
-        "UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?",
-        [timeLabel, targetRow.name, targetRow.staff_id]
-      );
+      if (targetRow.date_iso === todayISO) {
+        await conn.execute(
+          "UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?",
+          [timeLabel, targetRow.name, targetRow.staff_id]
+        );
+      }
 
       await recordActivity(conn, {
         userLabel: req.user.name || req.user.userId,

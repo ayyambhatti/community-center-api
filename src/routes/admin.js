@@ -3,7 +3,13 @@ const bcrypt = require("bcryptjs");
 const { query, withTransaction } = require("../config/db");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { asyncHandler } = require("../middleware/errorHandler");
-const { generateId, getSystemSettings, recordActivity } = require("../utils/audit");
+const {
+  generateId,
+  getIstDateISO,
+  getIstTimeLabel,
+  getSystemSettings,
+  recordActivity,
+} = require("../utils/audit");
 const {
   mapApproval,
   mapNotification,
@@ -725,30 +731,31 @@ async function autoCheckOutIfNoActiveSessions(conn, targetSession) {
   if (Number(remaining[0]?.cnt || 0) > 0) return 0;
 
   const [openLogs] = await conn.execute(
-    `SELECT id FROM staff_attendance_logs
+    `SELECT id, date_iso FROM staff_attendance_logs
      WHERE (staff_id = ? OR LOWER(user_id) = LOWER(?) OR LOWER(name) = LOWER(?))
        AND (check_out_time IS NULL OR check_out_time IN ('', '-', '—'))`,
     [targetSession.user_db_id, targetSession.user_id || "", targetSession.name || ""]
   );
   if (openLogs.length === 0) return 0;
 
-  const checkOutTime = new Date().toLocaleTimeString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const todayISO = getIstDateISO();
+  const checkOutTime = getIstTimeLabel();
+  let checkedOutToday = false;
   for (const row of openLogs) {
+    const isToday = row.date_iso === todayISO;
     await conn.execute("UPDATE staff_attendance_logs SET check_out_time = ? WHERE id = ?", [
-      checkOutTime,
+      isToday ? checkOutTime : "Auto-closed",
       row.id,
     ]);
+    if (isToday) checkedOutToday = true;
   }
-  await conn.execute("UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?", [
-    checkOutTime,
-    targetSession.name || targetSession.user_id,
-    targetSession.user_db_id,
-  ]);
+  if (checkedOutToday) {
+    await conn.execute("UPDATE staff_attendance SET check_out_time = ? WHERE name = ? OR id = ?", [
+      checkOutTime,
+      targetSession.name || targetSession.user_id,
+      targetSession.user_db_id,
+    ]);
+  }
   return openLogs.length;
 }
 

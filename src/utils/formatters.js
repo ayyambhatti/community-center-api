@@ -272,6 +272,10 @@ function mapStaffAttendanceLog(row) {
     status: row.status,
     approvalStatus: row.approval_status || "Approved",
     overrideReason: row.override_reason || undefined,
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : row.created_at || undefined,
   };
 }
 

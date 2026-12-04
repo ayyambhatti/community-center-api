@@ -16,6 +16,21 @@ function formatTimeLabel(date = new Date()) {
   });
 }
 
+function getIstDateISO(date = new Date()) {
+  return date.toLocaleDateString("en-CA", {
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+function getIstTimeLabel(date = new Date()) {
+  return date.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
 async function getSystemSettings(conn = null) {
   const executor = conn || { execute: (sql, params) => query(sql, params).then((rows) => [rows]) };
   const [rows] = await executor.execute("SELECT * FROM system_settings WHERE id = 1 LIMIT 1");
@@ -117,6 +132,8 @@ async function recordActivity(conn, {
 module.exports = {
   generateId,
   formatTimeLabel,
+  getIstDateISO,
+  getIstTimeLabel,
   getSystemSettings,
   recordActivity,
 };
